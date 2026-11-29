@@ -37,6 +37,9 @@ tests-e2e/test-results/
 # Application logs
 logs/
 
+# Local run state (pids of manually started services)
+.run/
+
 # Python packaging artifacts
 *.egg-info/
 build/
