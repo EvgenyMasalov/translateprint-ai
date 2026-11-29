@@ -36,7 +36,7 @@ test.describe('Agent PRO Workspace', () => {
     await expect(page.locator('#manuscript-body')).toContainText('Literal translation here');
   });
 
-  test('should run full analysis (Rocinante + Euryale)', async ({ page }) => {
+  test('should run full analysis (Skyfall + HY-MT2)', async ({ page }) => {
     // Mock Harmony API
     await page.route('**/webhook/analyze-harmony', async route => {
       await route.fulfill({
@@ -51,13 +51,13 @@ test.describe('Agent PRO Workspace', () => {
       });
     });
 
-    // Mock Poet Agent (Rocinante) API
+    // Mock Poet Agent (Skyfall) API
     await page.route('**/webhook/poet-agent', async route => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          poetDraft: "Draft by Rocinante\nBeautiful and rhymed."
+          poetDraft: "Draft by Skyfall\nBeautiful and rhymed."
         })
       });
     });
@@ -70,35 +70,35 @@ test.describe('Agent PRO Workspace', () => {
     await expect(page.locator('#chords-verse')).toHaveText('Gm - Eb - Bb - F');
 
     // Check Edited Results
-    await expect(page.locator('#result-body')).toContainText('Draft by Rocinante');
+    await expect(page.locator('#result-body')).toContainText('Draft by Skyfall');
     
     // Check Status Badge
     await expect(page.locator('#status-check')).toBeVisible();
-    await expect(page.locator('#status-check')).toContainText('Verified by Rocinante');
+    await expect(page.locator('#status-check')).toContainText('Verified by Skyfall-36B');
   });
 
-  test('should polish results using Claude', async ({ page }) => {
-    // Pre-populate with a Rocinante draft to test polishing
+  test('should polish results using Gemini', async ({ page }) => {
+    // Pre-populate with a Skyfall draft to test polishing
     await page.evaluate(() => {
         window.localStorage.setItem('lyricai_refined', 'Draft from earlier');
     });
     await page.reload();
 
-    // Mock Literary Editor (Claude) API
+    // Mock Literary Editor (Gemini) API
     await page.route('**/webhook/literary-editor', async route => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          editor_output: "Final Polished version by Claude\nMasterpiece level."
+          editor_output: "Final Polished version by Gemini\nMasterpiece level."
         })
       });
     });
 
     await page.click('#deep-analyze-btn');
 
-    await expect(page.locator('#result-body')).toContainText('Polished version by Claude');
-    await expect(page.locator('#status-check')).toContainText('Polished by Claude');
+    await expect(page.locator('#result-body')).toContainText('Polished version by Gemini');
+    await expect(page.locator('#status-check')).toContainText('Polished by Gemini 4 Neon');
   });
 
   test('should handle copy functionality', async ({ page }) => {

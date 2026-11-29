@@ -3,10 +3,31 @@ import { apiFetch } from './api.js';
 import { showToast, esc } from './ui-utils.js';
 import { logout } from './auth.js';
 
+// Отображаемые имена моделей. Единственное место, где интерфейс знает о
+// конкретных моделях: при смене моделей в app/services/llm.py правится
+// только этот блок.
+const MODEL_LABELS = {
+    harmony: "HY-MT2",       // tencent/hy-mt2-1.8b
+    agent: "Skyfall-36B",    // thedrummer/skyfall-36b-v2
+    editor: "Gemini 4 Neon", // google/gemini-4-neon
+};
+
+const METHOD_LABELS = {
+    agent: `Verified by ${MODEL_LABELS.agent}`,
+    editor: `Polished by ${MODEL_LABELS.editor}`,
+};
+
+// В localStorage у существующих пользователей остались старые значения
+// ("Claude", "Rocinante") — поддерживаем их при чтении.
+function normalizeMethod(raw) {
+    if (raw === "editor" || raw === "Claude") return "editor";
+    return "agent";
+}
+
 export function initAgent(elements) {
     // Event Listeners
     elements.analyzeBtn.onclick = () => analyzeManuscript(elements);
-    elements.deepBtn.onclick = () => polishByClaude(elements);
+    elements.deepBtn.onclick = () => polishWithEditor(elements);
     elements.exportBtn.onclick = () => generatePDF(elements);
     elements.copyBtn.onclick = () => copyRefined(elements);
     
@@ -33,8 +54,8 @@ function loadInitialData(elements) {
 
     if (refined) {
         elements.resultBody.innerHTML = refined.split('\n').map(l => `<p>${esc(l)}</p>`).join('');
-        const lastMethod = localStorage.getItem("lyricai_last_refined_method") || "Claude";
-        updateStatusBadge(lastMethod === "Claude" ? "Polished by Claude" : "Verified by Rocinante");
+        const method = normalizeMethod(localStorage.getItem("lyricai_last_refined_method"));
+        updateStatusBadge(METHOD_LABELS[method]);
     }
 
     updateHarmonyDisplay();
@@ -109,14 +130,14 @@ async function analyzeManuscript(elements) {
     elements.resultBody.innerHTML = `<div class="flex items-center justify-center h-full text-slate-400 animate-pulse">Generative processing...</div>`;
 
     try {
-        // 1. Get Harmony (Euryale-70b)
+        // 1. Get Harmony (HY-MT2)
         const harmonyPromise = apiFetch('/webhook/analyze-harmony', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ lyrics: original })
         });
 
-        // 2. Get Poet Draft (Rocinante-12b)
+        // 2. Get Poet Draft (Skyfall-36B)
         const poetPromise = apiFetch('/webhook/poet-agent', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -146,12 +167,12 @@ async function analyzeManuscript(elements) {
             
             elements.resultBody.innerHTML = formatResultText(draft);
             localStorage.setItem("lyricai_refined", typeof draft === 'string' ? draft : JSON.stringify(draft));
-            localStorage.setItem("lyricai_last_refined_method", "Rocinante");
-            updateStatusBadge("Verified by Rocinante");
-            showToast("Manuscript analyzed by Rocinante & Euryale", "success");
+            localStorage.setItem("lyricai_last_refined_method", "agent");
+            updateStatusBadge(METHOD_LABELS.agent);
+            showToast(`Manuscript analyzed by ${MODEL_LABELS.agent} & ${MODEL_LABELS.harmony}`, "success");
         } else {
             const err = await pRes.json().catch(() => ({}));
-            throw new Error(err.detail || "Rocinante agent failed to respond.");
+            throw new Error(err.detail || `${MODEL_LABELS.agent} agent failed to respond.`);
         }
 
     } catch (err) {
@@ -163,7 +184,7 @@ async function analyzeManuscript(elements) {
     }
 }
 
-async function polishByClaude(elements) {
+async function polishWithEditor(elements) {
     const refined = localStorage.getItem("lyricai_refined");
     const translation = localStorage.getItem("lyricai_translation");
     
@@ -193,12 +214,12 @@ async function polishByClaude(elements) {
             
             elements.resultBody.innerHTML = formatResultText(output);
             localStorage.setItem("lyricai_refined", typeof output === 'string' ? output : JSON.stringify(output));
-            localStorage.setItem("lyricai_last_refined_method", "Claude");
-            updateStatusBadge("Polished by Claude");
-            showToast("Polished by Claude", "success");
+            localStorage.setItem("lyricai_last_refined_method", "editor");
+            updateStatusBadge(METHOD_LABELS.editor);
+            showToast(METHOD_LABELS.editor, "success");
         } else {
             const err = await response.json().catch(() => ({}));
-            throw new Error(err.detail || "Claude polish failed.");
+            throw new Error(err.detail || `${MODEL_LABELS.editor} polish failed.`);
         }
     } catch (err) {
         showToast(err.message, "error");

@@ -19,7 +19,7 @@ MODELS = {
     "lyrics": "google/gemini-3.1-flash-lite",           # 14.9 / 89.4 — анализ текста + построчник
     "harmony": "tencent/hy-mt2-1.8b",                   # 5.2 / 21.0  — Musical Harmony (выбор заказчика)
     "agent_manuscript": "thedrummer/skyfall-36b-v2",    # 65.1 / 94.7 — поэтическая обработка
-    "edited_results": "google/gemini-3.8-flash",        # 45.3 / 226.6 — финальная литературная редактура
+    "edited_results": "google/gemini-4-neon",           # 177.6 / 887.8 — литературная редактура (reasoning обязателен)
     "fallback": "anthropic/claude-haiku-5.5"            # 12.1 / 60.4 — страховка в бюджете 500 ₽/1M
 }
 
@@ -56,10 +56,11 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                     {"role": "system", "content": "You are a specialized musical and poetic assistant. You MUST return your response as a valid JSON object ONLY. DO NOT use conversational text. ALL KEYS MUST BE IN ENGLISH."},
                     {"role": "user", "content": prompt}
                 ],
-                # Потолок, а не расход: платим за фактические токены. Запас нужен
-                # reasoning-моделям (claude-haiku тратит ~1100 токенов на размышления,
-                # иначе ответ обрезается и JSON ломается).
-                "max_tokens": 6000,
+                # Потолок, а не расход: платим за фактические токены. Большой запас
+                # нужен reasoning-моделям: у claude-haiku уходит ~1100 токенов на
+                # размышления, а у gemini-4-neon reasoning обязателен и на коротком
+                # черновике съедает ~1500-2000 токенов, иначе ответ обрезается.
+                "max_tokens": 12000,
                 "temperature": temperature
             }
 
