@@ -24,4 +24,20 @@ desktop.ini
 # Local Environment & Database
 .env
 users.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.db.backup-*
 node_modules/
+
+# Playwright artifacts
+tests-e2e/playwright-report/
+tests-e2e/test-results/
+
+# Application logs
+logs/
+
+# Python packaging artifacts
+*.egg-info/
+build/
+dist/

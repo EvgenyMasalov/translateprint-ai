@@ -10,7 +10,6 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict, deque
-from typing import Deque
 
 from fastapi import HTTPException, status
 
@@ -27,7 +26,7 @@ class SlidingWindowLimiter:
 
     def __init__(self, window_seconds: int = WINDOW_SECONDS) -> None:
         self._window = window_seconds
-        self._hits: dict[str, Deque[float]] = defaultdict(deque)
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
 
     def hit(self, key: str, limit: int) -> None:

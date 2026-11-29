@@ -1,6 +1,6 @@
 // assets/js/auth.js
 import { apiFetch } from './api.js';
-import { isAuthPage } from './ui-utils.js';
+import { isAuthPage, clearUserData } from './ui-utils.js';
 
 export function saveToken(token) {
     localStorage.setItem('lyricai_token', token);
@@ -13,7 +13,9 @@ export function getToken() {
 }
 
 export function logout() {
-    localStorage.removeItem('lyricai_token');
+    // Удаляем не только токен: иначе тексты песен остаются в браузере
+    // и достаются следующему пользователю на этом же устройстве.
+    clearUserData();
     window.location.href = 'registration.html';
 }
 
@@ -36,7 +38,7 @@ export async function checkSession() {
         if (!authPage) {
             logout();
         } else {
-            localStorage.removeItem('lyricai_token');
+            clearUserData();
         }
         return null;
     }

@@ -1,23 +1,24 @@
-import unittest
 import os
-import uuid
-import jwt
-from datetime import datetime, timedelta, timezone
-from unittest.mock import patch, AsyncMock
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+import unittest
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
+
 import httpx
+import jwt
+from app.core.config import settings
+from app.core.db_session import Base, get_db
+from app.core.rate_limit import limiter
 
 # Import app components
 from app.main import app
-from app.core.db_session import get_db, Base
-from app.models.database_models import User, Song
-from app.core.config import settings
-from app.core.rate_limit import limiter
+from app.models.database_models import Song, User
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 SECRET_KEY = settings.JWT_SECRET
 ALGORITHM = settings.ALGORITHM
+TEST_PASSWORD = "correct-horse-battery"   # >= PASSWORD_MIN (12)
 
 # Test Database setup (File-based for reliability across connections)
 TEST_DB_FILE = "./test_edge_cases_v5.db"
@@ -49,7 +50,7 @@ class TestEdgeCases(unittest.TestCase):
         if os.path.exists(TEST_DB_FILE):
             try:
                 os.remove(TEST_DB_FILE)
-            except:
+            except OSError:
                 pass
 
     def setUp(self):
@@ -65,7 +66,7 @@ class TestEdgeCases(unittest.TestCase):
     # --- Authentication Edge Cases ---
 
     def test_expired_token(self):
-        payload = {"sub": "expired@test.com", "exp": datetime.now(timezone.utc) - timedelta(hours=1)}
+        payload = {"sub": "expired@test.com", "exp": datetime.now(UTC) - timedelta(hours=1)}
         token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
         
         response = self.client.get("/me", headers={"Authorization": f"Bearer {token}"})
@@ -78,25 +79,84 @@ class TestEdgeCases(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_token_missing_sub(self):
-        payload = {"name": "No Sub", "exp": datetime.now(timezone.utc) + timedelta(hours=1)}
+        payload = {"name": "No Sub", "exp": datetime.now(UTC) + timedelta(hours=1)}
         token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
         
         response = self.client.get("/me", headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()["detail"], "Invalid token")
 
+    # --- Registration & login contract (R3: TOCTOU и статусы) ---
+
+    def _register(self, email="new@test.com", password=None, **overrides):
+        payload = {
+            "first_name": "N",
+            "last_name": "T",
+            "email": email,
+            "password": password or TEST_PASSWORD,
+        }
+        payload.update(overrides)
+        return self.client.post("/register", json=payload)
+
+    def test_register_returns_201(self):
+        response = self._register("created@test.com")
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("access_token", response.json())
+
+    def test_register_duplicate_email_returns_409(self):
+        self.assertEqual(self._register("dup@test.com").status_code, 201)
+        duplicate = self._register("dup@test.com")
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertIn("already registered", duplicate.json()["detail"])
+
+    def test_register_duplicate_email_is_case_insensitive(self):
+        self.assertEqual(self._register("case@test.com").status_code, 201)
+        # Без нормализации "CASE@Test.com" стал бы вторым аккаунтом на тот же ящик
+        self.assertEqual(self._register("CASE@Test.com").status_code, 409)
+
+    def test_register_normalizes_email(self):
+        self._register("Mixed@Test.com")
+        login = self.client.post("/login", json={"email": "mixed@test.com", "password": TEST_PASSWORD})
+        self.assertEqual(login.status_code, 200)
+        me = self.client.get("/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"})
+        self.assertEqual(me.json()["email"], "mixed@test.com")
+
+    def test_login_unknown_email_returns_401(self):
+        response = self.client.post("/login", json={"email": "nobody@test.com", "password": TEST_PASSWORD})
+        self.assertEqual(response.status_code, 401)
+
+    def test_login_wrong_password_returns_same_message_as_unknown_email(self):
+        self._register("wrongpw@test.com")
+        unknown = self.client.post("/login", json={"email": "ghost@test.com", "password": TEST_PASSWORD})
+        wrong = self.client.post("/login", json={"email": "wrongpw@test.com", "password": "definitely-wrong"})
+        self.assertEqual(wrong.status_code, 401)
+        self.assertEqual(unknown.json()["detail"], wrong.json()["detail"])
+
+    def test_register_rejects_short_password(self):
+        response = self._register("short@test.com", password="short")
+        self.assertEqual(response.status_code, 422)
+
+    def test_register_rejects_password_over_bcrypt_limit(self):
+        # Раньше >72 байт давало ValueError из bcrypt и 500
+        response = self._register("long@test.com", password="A" * 73)
+        self.assertEqual(response.status_code, 422)
+
+    def test_register_rejects_empty_name(self):
+        response = self._register("noname@test.com", first_name="")
+        self.assertEqual(response.status_code, 422)
+
     # --- Song Management Edge Cases ---
 
     def test_access_another_users_song(self):
         # Register user 1
-        user1 = {"first_name": "U1", "last_name": "T", "email": "u1@t.com", "password": "password123"}
+        user1 = {"first_name": "U1", "last_name": "T", "email": "u1@t.com", "password": "correct-horse-battery"}
         self.client.post("/register", json=user1)
-        token1 = self.client.post("/login", json={"email": "u1@t.com", "password": "password123"}).json()["access_token"]
+        token1 = self.client.post("/login", json={"email": "u1@t.com", "password": "correct-horse-battery"}).json()["access_token"]
         
         # Register user 2
-        user2 = {"first_name": "U2", "last_name": "T", "email": "u2@t.com", "password": "password123"}
+        user2 = {"first_name": "U2", "last_name": "T", "email": "u2@t.com", "password": "correct-horse-battery"}
         self.client.post("/register", json=user2)
-        token2 = self.client.post("/login", json={"email": "u2@t.com", "password": "password123"}).json()["access_token"]
+        token2 = self.client.post("/login", json={"email": "u2@t.com", "password": "correct-horse-battery"}).json()["access_token"]
         
         # User 1 creates song
         res_song = self.client.post("/songs", json={"title": "Private", "lyrics": "secret"}, headers={"Authorization": f"Bearer {token1}"})
@@ -108,7 +168,7 @@ class TestEdgeCases(unittest.TestCase):
 
     def test_create_song_with_extremely_large_lyrics(self):
         email = "large@test.com"
-        password = "password123"
+        password = "correct-horse-battery"
         self.client.post("/register", json={"first_name": "L", "last_name": "T", "email": email, "password": password})
         token = self.client.post("/login", json={"email": email, "password": password}).json()["access_token"]
         
@@ -122,7 +182,7 @@ class TestEdgeCases(unittest.TestCase):
     # --- Webhook Edge Cases (auth + rate limit + provider failure) ---
 
     def _auth_headers(self, email="webhook@test.com"):
-        password = "password123"
+        password = "correct-horse-battery"
         self.client.post("/register", json={
             "first_name": "W", "last_name": "T", "email": email, "password": password,
         })
@@ -142,7 +202,9 @@ class TestEdgeCases(unittest.TestCase):
 
     def test_webhook_provider_failure_returns_502(self):
         headers = self._auth_headers()
-        with patch("app.api.routers.webhooks.analyze_harmony_ai", new=AsyncMock(return_value=None)):
+        # Мокаем сервисный слой, а не httpx: тест не зависит от транспорта
+        # и проверяет, что отказ провайдера превращается в 502.
+        with patch("app.services.llm.call_polza_ai", new=AsyncMock(return_value=None)):
             response = self.client.post(
                 "/webhook/analyze-harmony", json={"lyrics": "fail me"}, headers=headers
             )
@@ -152,7 +214,7 @@ class TestEdgeCases(unittest.TestCase):
     def test_webhook_rate_limit_returns_429(self):
         headers = self._auth_headers("ratelimit@test.com")
         with patch.object(settings, "AI_RATE_LIMIT_PER_MINUTE", 1), \
-                patch("app.api.routers.webhooks.analyze_harmony_ai", new=AsyncMock(return_value={"key": "C major"})):
+                patch("app.services.llm.call_polza_ai", new=AsyncMock(return_value={"key": "C major"})):
             first = self.client.post("/webhook/analyze-harmony", json={"lyrics": "hello"}, headers=headers)
             second = self.client.post("/webhook/analyze-harmony", json={"lyrics": "hello"}, headers=headers)
         self.assertEqual(first.status_code, 200)
@@ -167,6 +229,36 @@ class TestEdgeCases(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(response.status_code, 422)
+
+    # --- CORS ---
+
+    def test_cors_allows_configured_origin(self):
+        origin = settings.cors_origins[0]
+        response = self.client.options(
+            "/songs",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("access-control-allow-origin"), origin)
+        # credentials выключены: токен идёт в заголовке, cookie-сессий нет
+        self.assertIsNone(response.headers.get("access-control-allow-credentials"))
+
+    def test_cors_rejects_unknown_origin(self):
+        response = self.client.options(
+            "/songs",
+            headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"},
+        )
+        self.assertNotEqual(response.status_code, 200)
+        self.assertIsNone(response.headers.get("access-control-allow-origin"))
+
+    def test_cors_simple_request_from_foreign_origin_has_no_acao_header(self):
+        response = self.client.get("/ping", headers={"Origin": "https://evil.example"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.headers.get("access-control-allow-origin"))
 
 if __name__ == "__main__":
     unittest.main()

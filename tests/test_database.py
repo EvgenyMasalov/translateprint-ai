@@ -1,8 +1,10 @@
 import unittest
+import uuid
+
+from app.models.database_models import Base, Song, User
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models.database_models import Base, User, Song
-import uuid
+
 
 class TestDatabase(unittest.TestCase):
     @classmethod

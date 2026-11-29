@@ -1,7 +1,7 @@
-from typing import Generator
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
+
 from app.core.db_session import get_db
 from app.core.rate_limit import check_ai_rate_limit
 from app.core.security import decode_access_token

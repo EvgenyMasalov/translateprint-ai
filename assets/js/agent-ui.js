@@ -1,6 +1,7 @@
 // assets/js/agent-ui.js
 import { apiFetch } from './api.js';
-import { showToast } from './ui-utils.js';
+import { showToast, esc } from './ui-utils.js';
+import { logout } from './auth.js';
 
 export function initAgent(elements) {
     // Event Listeners
@@ -9,10 +10,7 @@ export function initAgent(elements) {
     elements.exportBtn.onclick = () => generatePDF(elements);
     elements.copyBtn.onclick = () => copyRefined(elements);
     
-    document.getElementById('logout-btn').onclick = () => {
-        localStorage.removeItem('lyricai_token');
-        window.location.href = 'registration.html';
-    };
+    document.getElementById('logout-btn').onclick = () => logout();
 
     // Load initial data from localStorage
     loadInitialData(elements);
@@ -34,7 +32,7 @@ function loadInitialData(elements) {
     if (originalContent) originalContent.innerText = original;
 
     if (refined) {
-        elements.resultBody.innerHTML = refined.split('\n').map(l => `<p>${l}</p>`).join('');
+        elements.resultBody.innerHTML = refined.split('\n').map(l => `<p>${esc(l)}</p>`).join('');
         const lastMethod = localStorage.getItem("lyricai_last_refined_method") || "Claude";
         updateStatusBadge(lastMethod === "Claude" ? "Polished by Claude" : "Verified by Rocinante");
     }
@@ -59,7 +57,7 @@ function updateStatusBadge(text) {
     if (statusCheck) {
         statusCheck.classList.remove('hidden');
         statusCheck.style.display = 'flex';
-        statusCheck.innerHTML = `<span class="material-symbols-outlined text-green-600 text-xs">verified</span> <span class="text-[10px] font-bold text-green-600 uppercase">${text}</span>`;
+        statusCheck.innerHTML = `<span class="material-symbols-outlined text-green-600 text-xs">verified</span> <span class="text-[10px] font-bold text-green-600 uppercase">${esc(text)}</span>`;
     }
 }
 
@@ -90,7 +88,7 @@ function formatResultText(val) {
     return text.split('\n')
         .map(line => line.trim())
         .filter(line => line.length > 0 || line === "")
-        .map(line => `<p class="min-h-[1em]">${line}</p>`)
+        .map(line => `<p class="min-h-[1em]">${esc(line)}</p>`)
         .join('');
 }
 
@@ -126,7 +124,6 @@ async function analyzeManuscript(elements) {
                 originalLyrics: original,
                 analysis: `${structure}\n${mood}`,
                 metaphors: metaphors,
-                bridge: "", 
                 targetLanguage: localStorage.getItem("lyricai_targetLang") || "English",
                 literalTranslation: translation || ""
             })
@@ -159,7 +156,7 @@ async function analyzeManuscript(elements) {
 
     } catch (err) {
         showToast(err.message, "error");
-        elements.resultBody.innerHTML = `<p class="text-red-500 italic">Error: ${err.message}</p>`;
+        elements.resultBody.innerHTML = `<p class="text-red-500 italic">Error: ${esc(err.message)}</p>`;
     } finally {
         elements.analyzeBtn.disabled = false;
         elements.analyzeBtn.innerHTML = originalHtml;

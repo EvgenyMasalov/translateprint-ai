@@ -131,6 +131,13 @@
             nameFields.classList.toggle('hidden', isLoginMode);
             submitBtn.textContent = isLoginMode ? 'WELCOME BACK' : 'CREATE ACCOUNT';
             pageDesc.textContent = isLoginMode ? 'Log in to access your projects' : 'Create your account to save your masterpieces';
+
+            // Требование к длине действует только при регистрации: старые
+            // пользователи со короткими паролями должны иметь возможность войти.
+            const pwdInput = document.getElementById('password');
+            pwdInput.minLength = isLoginMode ? 0 : 12;
+            pwdInput.maxLength = isLoginMode ? 200 : 72;
+            pwdInput.autocomplete = isLoginMode ? 'current-password' : 'new-password';
             
             if (isLoginMode) {
                 tabLogin.className = "flex-1 py-2.5 text-xs font-black uppercase rounded-xl transition-all bg-white dark:bg-slate-700 shadow-sm text-slate-800 dark:text-white";
@@ -172,7 +179,12 @@
                     console.log("Auth success. Redirecting to index.html");
                     window.location.href = 'index.html';
                 } else {
-                    errorEl.textContent = 'Error: ' + (resData.detail || 'Failed');
+                    // 422 приходит списком: [{loc, msg, type}], иначе в тексте
+                    // вместо причины появлялось "[object Object]".
+                    const detail = Array.isArray(resData.detail)
+                        ? resData.detail.map((item) => item.msg).filter(Boolean).join('; ')
+                        : resData.detail;
+                    errorEl.textContent = 'Error: ' + (detail || 'Failed');
                     errorEl.classList.remove('hidden');
                 }
             } catch (err) { 

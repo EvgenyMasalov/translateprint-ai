@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user
 from app.core.db_session import get_db
 from app.models.database_models import User
 from app.models.schemas import DonationRequest
-from app.api.deps import get_current_user
 
 router = APIRouter()
 

@@ -1,5 +1,5 @@
 // assets/js/api.js
-import { isAuthPage } from './ui-utils.js';
+import { isAuthPage, clearUserData } from './ui-utils.js';
 
 const API_BASE = `http://${window.location.hostname}:5678`;
 
@@ -33,7 +33,10 @@ export async function apiFetch(endpoint, options = {}) {
         console.log(`[API] Response: ${response.status}`);
 
         if (response.status === 401) {
-            localStorage.removeItem('lyricai_token');
+            // Сессия недействительна: чистим все пользовательские данные,
+            // а не только токен — иначе после редиректа на логин в браузере
+            // остаются тексты песен предыдущего пользователя.
+            clearUserData();
             const authPage = isAuthPage();
             if (!authPage) {
                 window.location.href = 'registration.html';

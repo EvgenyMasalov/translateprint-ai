@@ -3,12 +3,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.api.deps import get_rate_limited_user
 from app.models.database_models import User
 from app.models.schemas import (
-    WebhookLyricsRequest, WebhookHarmonyRequest,
-    WebhookPoetRequest, WebhookEditorRequest
+    WebhookEditorRequest,
+    WebhookHarmonyRequest,
+    WebhookLyricsRequest,
+    WebhookPoetRequest,
 )
 from app.services.llm import (
-    analyze_lyrics_ai, analyze_harmony_ai,
-    literary_editor_ai, poet_agent_ai
+    analyze_harmony_ai,
+    analyze_lyrics_ai,
+    literary_editor_ai,
+    poet_agent_ai,
 )
 
 router = APIRouter()
@@ -55,8 +59,3 @@ async def literary_editor(req: WebhookEditorRequest, _user: User = Depends(get_r
     if not result:
         raise HTTPException(status_code=502, detail="AI Provider failed in Literary Editor phase.")
     return result
-
-
-@router.post("/mock-webhook")
-async def mock_webhook():
-    raise HTTPException(status_code=403, detail="Mocking is disabled.")

@@ -55,19 +55,32 @@ LyricAI Studio uses a modular Python backend and a decoupled frontend architectu
    ```
 
 5. **Start Frontend:**
-   You can use any static server, e.g.:
    ```bash
-   npx http-server . -p 8080
+   python serve_fixed_v5.py
    ```
+   Сервер отдаёт только `index.html`, `agent.html`, `registration.html` и
+   `/assets/`: без листинга каталогов и без доступа к `.env`, `users.db` и
+   исходникам. Порт/адрес меняются через `STATIC_PORT` / `STATIC_HOST`.
 
 ## Testing
 
-- **Unit Tests:**
+- **Unit Tests** (не требуют внешних зависимостей):
   ```bash
-  $env:PYTHONPATH="."; python -m unittest discover tests
+  python -m unittest discover -s tests -t tests
+  # один модуль:
+  python -m unittest tests.test_edge_cases
   ```
-- **E2E Tests:**
+- **E2E Tests** (Playwright сам поднимает статический сервер):
   ```bash
   cd tests-e2e
   npm test
   ```
+- **Качество кода** (инструменты ставятся из pyproject):
+  ```bash
+  pip install -r requirements.txt -e ".[dev]"
+  ruff check app tests
+  mypy app
+  bandit -r app -ll
+  pytest -q
+  ```
+  Эти же команды выполняет CI: [.github/workflows/ci.yml](.github/workflows/ci.yml).

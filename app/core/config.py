@@ -1,7 +1,8 @@
+import os
+
+from dotenv import load_dotenv
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
-import os
-from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -29,6 +30,13 @@ class Settings(BaseSettings):
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./users.db")
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://127.0.0.1:8080")
 
+    # CORS: только явно разрешённые origin'ы фронтенда (через запятую).
+    # '*'+credentials недопустимо: браузер отражает любой Origin, и чужой сайт
+    # получает доступ к API от имени пользователя.
+    CORS_ORIGINS: str = os.getenv(
+        "CORS_ORIGINS", "http://127.0.0.1:8080,http://localhost:8080"
+    )
+
     # AI Services. Ключ не имеет дефолта: без него AI-эндпоинты вернут 502,
     # но приложение останется работоспособным для остальных сценариев.
     POLZA_API_KEY: str = ""
@@ -36,12 +44,6 @@ class Settings(BaseSettings):
 
     # Защита платного ключа: сколько AI-запросов в минуту разрешено одному пользователю.
     AI_RATE_LIMIT_PER_MINUTE: int = 10
-
-    # LLM Webhooks (legacy, оставлены для обратной совместимости)
-    N8N_ANALYZE_LYRICS_URL: str = os.getenv("N8N_ANALYZE_LYRICS_URL", "https://your-n8n.instance/webhook/analyze-lyrics")
-    N8N_POET_AGENT_URL: str = os.getenv("N8N_POET_AGENT_URL", "https://your-n8n.instance/webhook/poet-agent")
-    N8N_LITERARY_EDITOR_URL: str = os.getenv("N8N_LITERARY_EDITOR_URL", "https://your-n8n.instance/webhook/literary-editor")
-    N8N_ANALYZE_HARMONY_URL: str = os.getenv("N8N_ANALYZE_HARMONY_URL", "https://your-n8n.instance/webhook/analyze-harmony")
 
     @field_validator("JWT_SECRET")
     @classmethod
@@ -59,6 +61,28 @@ class Settings(BaseSettings):
                 f"требуется не менее {JWT_SECRET_MIN_LENGTH}."
             )
         return secret
+
+    @field_validator("CORS_ORIGINS")
+    @classmethod
+    def _validate_cors_origins(cls, value: str) -> str:
+        origins = [o.strip().rstrip("/") for o in (value or "").split(",") if o.strip()]
+        if not origins:
+            raise RuntimeError("CORS_ORIGINS пуст: укажите хотя бы один origin фронтенда.")
+        if "*" in origins:
+            raise RuntimeError(
+                "CORS_ORIGINS не может содержать '*': перечислите origin'ы явно, "
+                "например http://127.0.0.1:8080"
+            )
+        for origin in origins:
+            if not origin.startswith(("http://", "https://")):
+                raise RuntimeError(
+                    f"CORS_ORIGINS: некорректный origin {origin!r}, ожидается http(s)://host[:port]"
+                )
+        return ",".join(origins)
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o for o in self.CORS_ORIGINS.split(",") if o]
 
     model_config = {
         "env_file": ".env",

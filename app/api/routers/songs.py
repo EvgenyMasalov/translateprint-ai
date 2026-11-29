@@ -1,35 +1,35 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import List
+
+from app.api.deps import get_current_user
 from app.core.db_session import get_db
+from app.core.logging import log
 from app.models.database_models import Song, User
 from app.models.schemas import SongCreate, SongResponse
-from app.api.deps import get_current_user
 
 router = APIRouter()
 
-@router.get("/songs", response_model=List[SongResponse])
+@router.get("/songs", response_model=list[SongResponse])
 async def list_songs(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.query(Song).filter(Song.user_id == current_user.id).order_by(Song.updated_at.desc()).all()
 
 @router.post("/songs", response_model=SongResponse)
 async def create_or_update_song(req: SongCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    print(f"DEBUG: Save Song Request - Title: {req.title}, ID: {req.id}")
     try:
         song = None
         if req.id:
             song = db.query(Song).filter(Song.id == req.id, Song.user_id == current_user.id).first()
-        
+
         if song:
             # Update existing
-            print(f"DEBUG: Updating existing song: {song.id}")
-            update_data = req.dict(exclude_unset=True, exclude={"id"})
+            log.info("song.update user_id=%s song_id=%s", current_user.id, song.id)
+            update_data = req.model_dump(exclude_unset=True, exclude={"id"})
             for key, value in update_data.items():
                 setattr(song, key, value)
         else:
             # Create new
-            print("DEBUG: Creating new song")
-            song_data = req.dict(exclude={"id"})
+            song_data = req.model_dump(exclude={"id"})
             song = Song(
                 **song_data,
                 user_id=current_user.id
@@ -38,15 +38,18 @@ async def create_or_update_song(req: SongCreate, current_user: User = Depends(ge
             if req.id and req.id not in ["null", "undefined"]:
                 song.id = req.id
             db.add(song)
-        
+            log.info("song.create user_id=%s", current_user.id)
+
         db.commit()
         db.refresh(song)
-        print(f"DEBUG: Song saved successfully: {song.id}")
+        log.debug("song.saved user_id=%s song_id=%s", current_user.id, song.id)
         return song
-    except Exception as e:
-        print(f"ERROR saving song: {str(e)}")
+    except Exception as exc:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+        # Текст исключения БД остаётся в логе, клиент получает нейтральный ответ:
+        # раньше в detail уезжали имена таблиц/ограничений SQLite.
+        log.exception("song.save_failed user_id=%s", current_user.id)
+        raise HTTPException(status_code=500, detail="Не удалось сохранить песню") from exc
 
 @router.get("/songs/{song_id}", response_model=SongResponse)
 async def get_song(song_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):

@@ -1,6 +1,7 @@
 // assets/js/editor.js
 import { apiFetch } from './api.js';
-import { showToast } from './ui-utils.js';
+import { showToast, esc, nl2br, clearDocumentState } from './ui-utils.js';
+import { logout } from './auth.js';
 
 let currentSongId = localStorage.getItem('lyricai_current_song_id');
 let allSongs = [];
@@ -19,10 +20,7 @@ export async function initEditor(elements) {
 
     elements.saveBtn.onclick = () => saveSong(elements);
     
-    document.getElementById('logout-btn').onclick = () => { 
-        localStorage.removeItem('lyricai_token'); 
-        window.location.reload(); 
-    };
+    document.getElementById('logout-btn').onclick = () => logout();
 
     elements.analyzeBtn.onclick = () => analyzeLyrics(elements);
     
@@ -75,18 +73,21 @@ async function fetchProfileData(elements) {
     return null;
 }
 
-export async function saveSong(elements, auto = false) {
-    const originalHtml = elements.saveBtn.innerHTML;
-    if (!auto) {
-        elements.saveBtn.disabled = true;
-        elements.saveBtn.innerHTML = `<span class="material-symbols-outlined animate-spin">sync</span> Saving...`;
-    }
+// --- Сохранение: сериализация, дедупликация, защита от «воскрешения» песни ---
+// R1: два параллельных POST /songs для новой песни создавали дубликаты, потому
+// что оба читали currentSongId = null. Теперь запросы идут строго по очереди,
+// а id резолвится в момент выполнения — предыдущий запрос уже его проставил.
+let saveChain = Promise.resolve();
+let lastSavedKey = null;   // "<id>|<payload>" последнего успешного сохранения
+let editGeneration = 0;    // растёт при загрузке/сбросе документа
+let restoreBtnTimer = null;
 
-    // Ensure id is truly null if it's 'null' string
-    const songId = (currentSongId === 'null' || currentSongId === 'undefined') ? null : currentSongId;
+function normalizeSongId(id) {
+    return (!id || id === 'null' || id === 'undefined') ? null : id;
+}
 
-    const data = {
-        id: songId,
+function buildSavePayload(elements) {
+    return {
         title: elements.songTitle.value.trim() || 'Untitled',
         lyrics: elements.lyricsInput.value,
         structure: elements.analysis.innerText,
@@ -100,72 +101,136 @@ export async function saveSong(elements, auto = false) {
         chords_verse: localStorage.getItem("lyricai_chords_verse"),
         chords_chorus: localStorage.getItem("lyricai_chords_chorus")
     };
-    
-    console.log("[Editor] Attempting to save song...", { id: songId, title: data.title });
-    
-    try {
-        const response = await apiFetch('/songs', { 
-            method: 'POST', 
-            headers: { 'Content-Type': 'application/json' }, 
-            body: JSON.stringify(data) 
+}
+
+async function persistSong(payload, generation) {
+    const songId = normalizeSongId(currentSongId);
+    const fingerprint = `${songId || 'new'}|${JSON.stringify(payload)}`;
+
+    // С момента прошлого успешного сохранения ничего не изменилось
+    // (например, ручной «Save» сразу после автосохранения) — не шлём запрос.
+    if (fingerprint === lastSavedKey) {
+        console.log("[Editor] Save skipped: no changes since last save");
+        return { skipped: true };
+    }
+
+    const response = await apiFetch('/songs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: songId, ...payload })
+    });
+
+    if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || `Save failed (${response.status})`);
+    }
+
+    const saved = await response.json();
+
+    // Если документ не переключили, пока шёл запрос, — принимаем его id.
+    // Иначе («New Song» или открыли другую песню) не «воскрешаем» старую.
+    if (generation === editGeneration) {
+        currentSongId = saved.id;
+        localStorage.setItem('lyricai_current_song_id', saved.id);
+        lastSavedKey = `${saved.id}|${JSON.stringify(payload)}`;
+    } else {
+        lastSavedKey = null;
+        console.log("[Editor] Save finished for a previous document; id not adopted");
+    }
+
+    console.log("[Editor] Song saved:", saved.id);
+    return { skipped: false, song: saved };
+}
+
+export function saveSong(elements, auto = false) {
+    // Снимок содержимого делается сейчас: сохраняем то, что видел пользователь.
+    const payload = buildSavePayload(elements);
+    const generation = editGeneration;
+
+    saveChain = saveChain
+        .catch(() => {})   // ошибка предыдущего сохранения не рвёт очередь
+        .then(() => persistSong(payload, generation));
+
+    if (auto) {
+        // Автосохранение не должно оставлять unhandled rejection и молчать об ошибке.
+        return saveChain.catch((err) => {
+            console.error("[Editor] Autosave Error:", err);
+            showToast(`Autosave failed: ${err.message}`, "error");
+            return null;
         });
-        
-        if (response && response.ok) {
-            const saved = await response.json();
-            currentSongId = saved.id;
-            localStorage.setItem('lyricai_current_song_id', saved.id);
-            console.log("[Editor] Song saved successfully, ID:", saved.id);
-            
-            if (!auto) {
-                elements.saveBtn.innerHTML = `<span class="material-symbols-outlined text-green-500">check_circle</span> Saved`;
-                setTimeout(() => { 
-                    elements.saveBtn.disabled = false; 
-                    elements.saveBtn.innerHTML = originalHtml; 
+    }
+
+    const btn = elements.saveBtn;
+    const originalHtml = btn.innerHTML;
+    if (btn.disabled) {
+        return Promise.resolve(null);   // повторный клик во время сохранения
+    }
+    if (restoreBtnTimer) {
+        clearTimeout(restoreBtnTimer);
+        restoreBtnTimer = null;
+    }
+    btn.disabled = true;
+    btn.innerHTML = `<span class="material-symbols-outlined animate-spin">sync</span> Saving...`;
+
+    return saveChain
+        .then((result) => {
+            if (result && result.skipped) {
+                btn.innerHTML = originalHtml;
+            } else {
+                btn.innerHTML = `<span class="material-symbols-outlined text-green-500">check_circle</span> Saved`;
+                restoreBtnTimer = setTimeout(() => {
+                    btn.innerHTML = originalHtml;
+                    restoreBtnTimer = null;
                 }, 2000);
             }
-        } else {
-            const errData = await response.json().catch(() => ({}));
-            throw new Error(errData.detail || "Save failed");
-        }
-    } catch (err) {
-        console.error("[Editor] Save Error:", err);
-        if (!auto) {
-            elements.saveBtn.disabled = false;
-            elements.saveBtn.innerHTML = originalHtml;
-            showToast(err.message, "error");
-        }
-    }
+        })
+        .catch((err) => {
+            console.error("[Editor] Save Error:", err);
+            btn.innerHTML = originalHtml;
+            showToast(err.message || "Save failed", "error");
+        })
+        .finally(() => {
+            btn.disabled = false;
+        });
 }
 
 function formatAIOutput(val, isHtml = true) {
     if (!val) return "";
-    
-    let result = "";
+
+    let text = "";   // исходный текст (нужен для localStorage)
+    let html = "";   // уже безопасная разметка (только для ветки объекта)
+
     if (typeof val === 'string') {
-        result = val;
+        text = val;
     } else if (Array.isArray(val)) {
-        result = val.map(item => (typeof item === 'object' ? JSON.stringify(item) : item)).join("\n");
+        text = val.map(item => (typeof item === 'object' ? JSON.stringify(item) : item)).join("\n");
     } else if (typeof val === 'object') {
         const commonKeys = ['text', 'content', 'output', 'lyrics', 'translation', 'result'];
         let found = false;
         for (let key of commonKeys) {
             if (val[key] && typeof val[key] === 'string') {
-                result = val[key];
+                text = val[key];
                 found = true;
                 break;
             }
         }
         if (!found) {
-            result = Object.entries(val).map(([k, v]) => {
+            const entries = Object.entries(val).map(([k, v]) => {
                 const displayV = typeof v === 'object' ? JSON.stringify(v) : v;
-                return isHtml ? `<b>${k}:</b> ${displayV}` : `${k}: ${displayV}`;
-            }).join("\n");
+                return { k, displayV: String(displayV ?? '') };
+            });
+            text = entries.map(({ k, displayV }) => `${k}: ${displayV}`).join("\n");
+            if (isHtml) {
+                // Экранируем значения, разметку <b> добавляем сами.
+                html = entries.map(({ k, displayV }) => `<b>${esc(k)}:</b> ${esc(displayV)}`).join("<br>");
+            }
         }
     } else {
-        result = String(val);
+        text = String(val);
     }
 
-    return isHtml ? result.replace(/\n/g, "<br>") : result;
+    if (!isHtml) return text;
+    return html || nl2br(text);
 }
 
 async function analyzeLyrics(elements) {
@@ -217,16 +282,27 @@ async function analyzeLyrics(elements) {
     }
 }
 
-function copyLyrics(elements) {
+async function copyLyrics(elements) {
     const text = elements.poet.innerText;
     if (!text || text.includes("Awaiting")) return;
-    navigator.clipboard.writeText(text);
+
+    // При отказе в доступе к буферу (нет разрешения, небезопасный контекст)
+    // промис отклоняется: без catch это unhandled rejection, а интерфейс
+    // радостно показывал «COPIED!», хотя ничего не скопировано.
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch (err) {
+        console.error("[Editor] Clipboard error:", err);
+        showToast(`Copy failed: ${err.message}`, "error");
+        return;
+    }
+
     // Sync for agent
     localStorage.setItem("lyricai_title", elements.songTitle.value || "Untitled");
     localStorage.setItem("lyricai_original", elements.lyricsInput.value);
     localStorage.setItem("lyricai_translation", text);
     elements.navAgent.classList.remove("opacity-50", "pointer-events-none");
-    
+
     const originalHtml = elements.copyLyricsBtn.innerHTML;
     elements.copyLyricsBtn.innerHTML = `<span class="material-symbols-outlined text-green-500 text-sm">check</span> COPIED!`;
     setTimeout(() => elements.copyLyricsBtn.innerHTML = originalHtml, 2000);
@@ -239,47 +315,76 @@ function toggleLibrary(elements, show) {
 }
 
 async function fetchSongs(elements) {
-    const response = await apiFetch('/songs');
-    if (response && response.ok) {
+    const container = document.getElementById('song-list-container');
+    try {
+        const response = await apiFetch('/songs');
+        if (!response || !response.ok) {
+            throw new Error(`HTTP ${response ? response.status : 'network'}`);
+        }
         allSongs = await response.json();
         renderSongList(elements, allSongs);
+    } catch (err) {
+        // Раньше промис отклонялся без обработки и сайдбар навсегда
+        // оставался с надписью «Loading...».
+        console.error("[Editor] Library load failed:", err);
+        allSongs = [];
+        if (container) {
+            container.innerHTML = `<div class="text-center py-10 text-slate-400 italic text-sm">Could not load songs. Check your connection and reopen the library.</div>`;
+        }
+        showToast(`Library: ${err.message}`, "error");
     }
 }
 
 function renderSongList(elements, songs) {
     const container = document.getElementById('song-list-container');
+
+    // Данные из БД экранируются, а обработчики навешиваются делегированием:
+    // inline onclick="...'${s.id}'" был XSS-вектором и ломался на кавычке в id.
     container.innerHTML = songs.map(s => `
         <div class="group p-4 rounded-2xl hover:bg-white dark:hover:bg-slate-800 transition-all cursor-pointer border border-transparent hover:border-slate-100 dark:hover:border-slate-700">
-            <div class="flex justify-between items-start mb-1" onclick="window.loadSong('${s.id}')">
-                <h4 class="font-bold text-slate-800 dark:text-slate-200 truncate pr-4">${s.title}</h4>
-                <span class="text-[9px] font-black text-slate-400 uppercase">${new Date(s.updated_at).toLocaleDateString()}</span>
+            <div class="flex justify-between items-start mb-1" data-action="open" data-song-id="${esc(s.id)}">
+                <h4 class="font-bold text-slate-800 dark:text-slate-200 truncate pr-4">${esc(s.title)}</h4>
+                <span class="text-[9px] font-black text-slate-400 uppercase">${esc(new Date(s.updated_at).toLocaleDateString())}</span>
             </div>
             <div class="flex justify-between items-center">
-                <p class="text-[10px] text-slate-400 truncate flex-1" onclick="window.loadSong('${s.id}')">${s.lyrics.substring(0, 60)}...</p>
-                <button onclick="event.stopPropagation(); window.deleteSong('${s.id}')" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-500 transition-all">
+                <p class="text-[10px] text-slate-400 truncate flex-1" data-action="open" data-song-id="${esc(s.id)}">${esc((s.lyrics || '').slice(0, 60))}...</p>
+                <button data-action="delete" data-song-id="${esc(s.id)}" class="opacity-0 group-hover:opacity-100 p-1 hover:text-red-500 transition-all">
                     <span class="material-symbols-outlined text-sm">delete</span>
                 </button>
             </div>
         </div>
     `).join('');
 
-    // Attach global handlers for the generated HTML
-    window.loadSong = (id) => loadSong(elements, id);
-    window.deleteSong = (id) => deleteSong(elements, id);
+    container.onclick = (event) => {
+        const node = event.target instanceof Element ? event.target : null;
+        const target = node && node.closest('[data-action]');
+        if (!target) return;
+        event.stopPropagation();
+
+        const id = target.dataset.songId;
+        if (!id) return;
+        if (target.dataset.action === 'open') loadSong(elements, id);
+        if (target.dataset.action === 'delete') deleteSong(elements, id);
+    };
 }
 
 async function loadSong(elements, id) {
-    const response = await apiFetch(`/songs/${id}`);
-    if (response && response.ok) {
+    try {
+        const response = await apiFetch(`/songs/${id}`);
+        if (!response || !response.ok) {
+            throw new Error(`Не удалось открыть песню (HTTP ${response ? response.status : 'network'})`);
+        }
         const song = await response.json();
         currentSongId = song.id;
         localStorage.setItem('lyricai_current_song_id', song.id);
+        editGeneration += 1;   // документ сменился: старые сохранения не должны перетирать его id
+        lastSavedKey = null;
         elements.songTitle.value = song.title;
         elements.lyricsInput.value = song.lyrics;
-        elements.analysis.innerHTML = (song.structure || "Awaiting scan...").replace(/\n/g, "<br>");
-        elements.mood.innerHTML = (song.mood || "Waiting...").replace(/\n/g, "<br>");
-        elements.metaphors.innerHTML = (song.metaphors || "Awaiting...").replace(/\n/g, "<br>");
-        elements.poet.innerHTML = (song.translation || "Awaiting...").replace(/\n/g, "<br>");
+        elements.analysis.innerHTML = nl2br(song.structure || "Awaiting scan...");
+        elements.mood.innerHTML = nl2br(song.mood || "Waiting...");
+        elements.metaphors.innerHTML = nl2br(song.metaphors || "Awaiting...");
+        elements.poet.innerHTML = nl2br(song.translation || "Awaiting...");
         elements.targetLang.value = song.target_language || "English";
 
         // LocalStorage sync
@@ -296,22 +401,34 @@ async function loadSong(elements, id) {
 
         toggleLibrary(elements, false);
         if (song.lyrics) elements.navAgent.classList.remove("opacity-50", "pointer-events-none");
+    } catch (err) {
+        console.error("[Editor] Load song failed:", err);
+        showToast(err.message, "error");
     }
 }
 
 async function deleteSong(elements, id) {
     if (!confirm('Delete this song?')) return;
-    const response = await apiFetch(`/songs/${id}`, { method: 'DELETE' });
-    if (response && response.ok) { 
-        if (currentSongId === id) resetEditor(elements); 
-        fetchSongs(elements); 
+    try {
+        const response = await apiFetch(`/songs/${id}`, { method: 'DELETE' });
+        if (!response || !response.ok) {
+            throw new Error(`Не удалось удалить песню (HTTP ${response ? response.status : 'network'})`);
+        }
+        if (currentSongId === id) resetEditor(elements);
+        fetchSongs(elements);
+    } catch (err) {
+        console.error("[Editor] Delete failed:", err);
+        showToast(err.message, "error");
     }
 }
 
 function resetEditor(elements) {
     currentSongId = null;
-    localStorage.removeItem('lyricai_current_song_id');
-    localStorage.removeItem('lyricai_refined');
+    editGeneration += 1;   // новый документ: незавершённые сохранения не должны его «воскрешать»
+    lastSavedKey = null;
+    // Чистим все данные документа, а не два ключа: иначе текст прошлой песни
+    // остаётся в localStorage и подмешивается в Agent для новой песни.
+    clearDocumentState();
     elements.songTitle.value = '';
     elements.lyricsInput.value = '';
     elements.analysis.innerHTML = 'Awaiting scan...';

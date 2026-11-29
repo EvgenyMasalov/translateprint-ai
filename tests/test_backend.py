@@ -1,6 +1,8 @@
 import unittest
-from fastapi.testclient import TestClient
+
 from app.main import app
+from fastapi.testclient import TestClient
+
 
 class TestBackend(unittest.TestCase):
     @classmethod

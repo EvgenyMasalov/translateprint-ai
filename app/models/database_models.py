@@ -1,48 +1,60 @@
-from sqlalchemy import Column, String, DateTime, Text, ForeignKey
-from sqlalchemy.orm import relationship
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
+from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.db_session import Base
+
+
+def _uuid() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
 
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    first_name = Column(String, nullable=False)
-    last_name = Column(String, nullable=False)
-    email = Column(String, unique=True, index=True, nullable=False)
-    hashed_password = Column(String, nullable=True) # Null for OAuth-only users
-    google_id = Column(String, unique=True, index=True, nullable=True)
-    avatar_url = Column(String, nullable=True)
-    contribution_level = Column(String, default="Free") # Supporter, Artist, Label
-    is_premium = Column(DateTime, nullable=True) # Expiry date if applicable
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    first_name: Mapped[str] = mapped_column(String, nullable=False)
+    last_name: Mapped[str] = mapped_column(String, nullable=False)
+    email: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
+    hashed_password: Mapped[str | None] = mapped_column(String, nullable=True)  # Null for OAuth-only users
+    google_id: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(String, nullable=True)
+    contribution_level: Mapped[str | None] = mapped_column(String, default="Free")  # Supporter, Artist, Label
+    is_premium: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # Expiry date if applicable
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now)
+
     # Relationship
-    songs = relationship("Song", back_populates="owner", cascade="all, delete-orphan")
+    songs: Mapped[list["Song"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
+
 
 class Song(Base):
     __tablename__ = "songs"
 
-    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
-    title = Column(String, nullable=False)
-    lyrics = Column(Text, nullable=False)
-    structure = Column(Text, nullable=True)
-    metaphors = Column(Text, nullable=True)
-    mood = Column(Text, nullable=True)
-    translation = Column(Text, nullable=True)
-    refined_lyrics = Column(Text, nullable=True)
-    target_language = Column(String, nullable=True)
-    
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    lyrics: Mapped[str] = mapped_column(Text, nullable=False)
+    structure: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metaphors: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mood: Mapped[str | None] = mapped_column(Text, nullable=True)
+    translation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refined_lyrics: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_language: Mapped[str | None] = mapped_column(String, nullable=True)
+
     # Musical Harmony Fields
-    musical_key = Column(String, nullable=True)
-    bpm = Column(String, nullable=True)
-    chords_verse = Column(Text, nullable=True)
-    chords_chorus = Column(Text, nullable=True)
-    
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), index=True)
+    musical_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    bpm: Mapped[str | None] = mapped_column(String, nullable=True)
+    chords_verse: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chords_chorus: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, onupdate=_now, index=True)
 
     # Relationship
-    owner = relationship("User", back_populates="songs")
+    owner: Mapped["User"] = relationship(back_populates="songs")

@@ -1,6 +1,11 @@
-from pydantic import BaseModel, EmailStr, Field
-from typing import Optional, List
 from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+# Пределы для пароля: bcrypt учитывает максимум 72 байта (в 5.x на большем
+# значении бросает ValueError), поэтому длина ограничена сверху, а не «как-нибудь».
+PASSWORD_MIN = 12
+PASSWORD_MAX = 72
 
 # User Schemas
 class UserBase(BaseModel):
@@ -8,25 +13,37 @@ class UserBase(BaseModel):
     first_name: str
     last_name: str
 
-class UserRegister(UserBase):
-    password: str
-
-class UserLogin(BaseModel):
+class _EmailInput(BaseModel):
     email: EmailStr
-    password: str
+
+    @field_validator("email")
+    @classmethod
+    def _normalize_email(cls, value: str) -> str:
+        # SQLite сравнивает строки с учётом регистра: без нормализации
+        # "User@x.com" и "user@x.com" — два разных аккаунта на один ящик.
+        return value.strip().lower()
+
+class UserRegister(_EmailInput):
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+
+class UserLogin(_EmailInput):
+    # Верхняя граница защищает от исключения bcrypt; нижнюю не ставим,
+    # чтобы не отрезать от входа пользователей со старыми короткими паролями.
+    password: str = Field(min_length=1, max_length=200)
 
 class UserUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
+    first_name: str | None = None
+    last_name: str | None = None
 
 class UserResponse(UserBase):
     id: str
-    avatar_url: Optional[str] = None
+    avatar_url: str | None = None
     contribution_level: str
     stats: dict
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 # Song Schemas
 class SongBase(BaseModel):
@@ -34,25 +51,24 @@ class SongBase(BaseModel):
     lyrics: str
 
 class SongCreate(SongBase):
-    id: Optional[str] = None
-    structure: Optional[str] = None
-    metaphors: Optional[str] = None
-    mood: Optional[str] = None
-    translation: Optional[str] = None
-    refined_lyrics: Optional[str] = None
-    target_language: Optional[str] = None
-    musical_key: Optional[str] = None
-    bpm: Optional[str] = None
-    chords_verse: Optional[str] = None
-    chords_chorus: Optional[str] = None
+    id: str | None = None
+    structure: str | None = None
+    metaphors: str | None = None
+    mood: str | None = None
+    translation: str | None = None
+    refined_lyrics: str | None = None
+    target_language: str | None = None
+    musical_key: str | None = None
+    bpm: str | None = None
+    chords_verse: str | None = None
+    chords_chorus: str | None = None
 
 class SongResponse(SongCreate):
     id: str
     user_id: str
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 # Other Schemas
 class Token(BaseModel):
@@ -74,7 +90,6 @@ class WebhookHarmonyRequest(BaseModel):
 
 class WebhookPoetRequest(BaseModel):
     analysis: str = Field(default="", max_length=MAX_AI_TEXT)
-    bridge: str = Field(default="", max_length=MAX_AI_TEXT)
     targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
     literalTranslation: str = Field(default="", max_length=MAX_AI_TEXT)
     originalLyrics: str = Field(min_length=1, max_length=MAX_AI_TEXT)

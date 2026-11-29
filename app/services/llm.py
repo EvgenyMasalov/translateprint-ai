@@ -1,22 +1,18 @@
-import httpx
 import json
-import os
 import re
-from datetime import datetime
+import time
+
+import httpx
 from fastapi import HTTPException
+
 from app.core.config import settings
+from app.core.logging import log
 from app.core.prompts import (
-    LYRICS_ANALYSIS_PROMPT, HARMONY_ANALYSIS_PROMPT,
-    DEEP_POLISH_PROMPT, POET_AGENT_PROMPT
+    DEEP_POLISH_PROMPT,
+    HARMONY_ANALYSIS_PROMPT,
+    LYRICS_ANALYSIS_PROMPT,
+    POET_AGENT_PROMPT,
 )
-import random
-
-DEBUG_LOG_FILE = "ai_debug.log"
-
-def log_debug(message: str):
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
-        f.write(f"[{timestamp}] {message}\n")
 
 # Available Models (verified against Polza catalog + benchmark; prices in RUB per 1M tokens)
 MODELS = {
@@ -27,41 +23,33 @@ MODELS = {
     "fallback": "anthropic/claude-haiku-5.5"            # 12.1 / 60.4 — страховка в бюджете 500 ₽/1M
 }
 
-async def call_llm(url: str, payload: dict):
-    """Generic webhook caller (Legacy n8n path)"""
-    log_debug(f"Calling Webhook at URL: {url}")
-    async with httpx.AsyncClient() as client:
-        try:
-            response = await client.post(url, json=payload, timeout=60.0)
-            if response.is_error:
-                log_debug(f"Webhook Error ({response.status_code}): {response.text}")
-                raise HTTPException(status_code=502, detail=f"LLM Provider Error: {response.status_code}")
-            return response.json()
-        except httpx.RequestError as exc:
-            log_debug(f"Network error calling Webhook at {url}: {exc}")
-            raise HTTPException(status_code=502, detail=f"Gateway error: {str(exc)}")
 
 async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
-    """Direct call to Polza AI (OpenAI compatible)"""
+    """Один вызов провайдера.
+
+    В логи уходят только метрики (модель, размеры, тайминги, токены):
+    текст промпта и ответа — это пользовательский контент.
+    """
     api_key = settings.POLZA_API_KEY.strip("<> ")
     if not api_key or "placeholder" in api_key:
-        log_debug("Error: POLZA_API_KEY is empty or contains a placeholder.")
+        log.error("llm.not_configured reason=missing_or_placeholder_key")
         raise HTTPException(
             status_code=503,
             detail="AI provider is not configured: POLZA_API_KEY is missing. "
                    "Set it in .env and restart the backend.",
         )
 
-    log_debug(f"--- START AI REQUEST ---")
-    log_debug(f"Model: {model}, Temp: {temperature}")
-    
+    started = time.monotonic()
+    log.info("llm.request model=%s prompt_chars=%d temperature=%.1f",
+             model, len(prompt), temperature)
+
     async with httpx.AsyncClient(timeout=300.0, trust_env=False) as client:
         try:
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
             }
-            
+
             payload = {
                 "model": model,
                 "messages": [
@@ -74,18 +62,23 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                 "max_tokens": 6000,
                 "temperature": temperature
             }
-            
+
             if "claude" in model or "gpt" in model:
                 payload["response_format"] = { "type": "json_object" }
-            
+
             response = await client.post(
                 f"{settings.POLZA_BASE_URL}/chat/completions",
                 headers=headers,
                 json=payload
             )
-            
+
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+
             if response.is_error:
-                log_debug(f"ERROR from Polza AI ({response.status_code}): {response.text}")
+                # Тело ошибки провайдера не логируем: оно может эхом содержать
+                # фрагменты запроса. Достаточно статуса и размера.
+                log.error("llm.http_error model=%s status=%d body_chars=%d elapsed_ms=%d",
+                          model, response.status_code, len(response.text), elapsed_ms)
                 if response.status_code in (401, 403):
                     raise HTTPException(
                         status_code=503,
@@ -93,19 +86,27 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                                "Check the key in .env and restart the backend.",
                     )
                 return None
-                
+
             result = response.json()
             if 'choices' not in result or not result['choices']:
+                log.error("llm.empty_choices model=%s elapsed_ms=%d", model, elapsed_ms)
                 return None
 
             content = result['choices'][0]['message']['content'].strip()
-            log_debug(f"RAW CONTENT PREVIEW: {content[:100]}...")
-            
+            usage = result.get("usage") or {}
+            log.info(
+                "llm.response model=%s status=%d content_chars=%d prompt_tokens=%s "
+                "completion_tokens=%s elapsed_ms=%d",
+                model, response.status_code, len(content),
+                usage.get("prompt_tokens"), usage.get("completion_tokens"), elapsed_ms,
+            )
+
             # --- GIBBERISH DETECTION ---
             weird_markers = ["╨", "╤", "тА", "╥Р", "╢"]
             weird_count = sum(content.count(m) for m in weird_markers)
             if weird_count > 50 or "KilledByNotEnoughNGrams" in content:
-                log_debug("CRITICAL ERROR: Detected gibberish/corrupted output.")
+                log.warning("llm.gibberish model=%s content_chars=%d markers=%d",
+                            model, len(content), weird_count)
                 return None
 
             # JSON extraction
@@ -113,7 +114,7 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                 content = content.split("```json")[1].split("```")[0].strip()
             elif "```" in content:
                 content = content.split("```")[1].split("```")[0].strip()
-            
+
             if not content.startswith("{"):
                 start = content.find("{")
                 end = content.rfind("}")
@@ -143,38 +144,63 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                     extracted = {}
                     for key in schema_keys:
                         m = re.search(f'"{key}"\\s*:\\s*"(.+?)"(?=\\s*,\\s*"|\\s*\\}})', fixed, re.DOTALL)
-                        if m: extracted[key] = m.group(1).replace('\\n', '\n')
+                        if m:
+                            extracted[key] = m.group(1).replace('\\n', '\n')
                     return extracted if extracted else None
 
             parsed = repair_json(content)
             if parsed:
-                log_debug("JSON Parse: SUCCESS")
+                log.debug("llm.json_parsed model=%s", model)
                 return parsed
-            
-            log_debug("JSON Repair failed to produce valid object.")
+
+            log.warning("llm.json_unparsed model=%s content_chars=%d", model, len(content))
             return None
-            
+
         except HTTPException:
             # Явные ошибки конфигурации ключа не должны превращаться в безликий 502.
             raise
-        except Exception as exc:
-            log_debug(f"CRITICAL ERROR in call_polza_ai: {exc}")
+        except httpx.TimeoutException as exc:
+            # P9: раньше таймаут был неотличим от «модель вернула мусор».
+            log.error("llm.timeout model=%s elapsed_ms=%d",
+                      model, int((time.monotonic() - started) * 1000))
+            raise HTTPException(
+                status_code=504,
+                detail="AI provider timed out. Try again later.",
+            ) from exc
+        except httpx.RequestError as exc:
+            log.error("llm.network_error model=%s error=%s elapsed_ms=%d",
+                      model, type(exc).__name__, int((time.monotonic() - started) * 1000))
+            raise HTTPException(
+                status_code=503,
+                detail="AI provider is unreachable. Try again later.",
+            ) from exc
+        except Exception:
+            log.exception("llm.unexpected_error model=%s", model)
             return None
         finally:
-            log_debug(f"--- END AI REQUEST ---")
+            log.debug("llm.finished model=%s elapsed_ms=%d",
+                      model, int((time.monotonic() - started) * 1000))
+
 
 async def analyze_lyrics_ai(chat_input: str, target_language: str):
-    result = await call_polza_ai(LYRICS_ANALYSIS_PROMPT.format(lyrics=chat_input, target_language=target_language), MODELS["lyrics"])
+    prompt = LYRICS_ANALYSIS_PROMPT.format(lyrics=chat_input, target_language=target_language)
+    result = await call_polza_ai(prompt, MODELS["lyrics"])
     if not result:
-        log_debug(f"RETRYING Lyrics Analysis with Fallback: {MODELS['fallback']}")
-        result = await call_polza_ai(LYRICS_ANALYSIS_PROMPT.format(lyrics=chat_input, target_language=target_language), MODELS["fallback"])
+        log.warning("llm.fallback model=%s reason=empty_result", MODELS["fallback"])
+        result = await call_polza_ai(prompt, MODELS["fallback"])
     return result
+
 
 async def analyze_harmony_ai(lyrics: str):
     return await call_polza_ai(HARMONY_ANALYSIS_PROMPT.format(lyrics=lyrics), MODELS["harmony"])
 
+
 async def literary_editor_ai(poet_draft: str, structure: str, mood: str, target_language: str):
-    return await call_polza_ai(DEEP_POLISH_PROMPT.format(poet_draft=poet_draft, structure=structure, mood=mood, target_language=target_language), MODELS["edited_results"])
+    prompt = DEEP_POLISH_PROMPT.format(
+        poet_draft=poet_draft, structure=structure, mood=mood, target_language=target_language
+    )
+    return await call_polza_ai(prompt, MODELS["edited_results"])
+
 
 async def poet_agent_ai(original_lyrics: str, analysis: str, metaphors: str, target_language: str, literal_translation: str):
     prompt = POET_AGENT_PROMPT.format(
@@ -186,6 +212,6 @@ async def poet_agent_ai(original_lyrics: str, analysis: str, metaphors: str, tar
     )
     result = await call_polza_ai(prompt, MODELS["agent_manuscript"])
     if not result:
-        log_debug(f"RETRYING Poet Agent with Fallback: {MODELS['fallback']}")
+        log.warning("llm.fallback model=%s reason=empty_result phase=poet_agent", MODELS["fallback"])
         result = await call_polza_ai(prompt, MODELS["fallback"])
     return result

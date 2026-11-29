@@ -227,7 +227,7 @@
 <script type="module">
     import { apiFetch } from './assets/js/api.js';
     import { checkSession } from './assets/js/auth.js';
-    import { applyTheme } from './assets/js/ui-utils.js';
+    import { applyTheme, esc } from './assets/js/ui-utils.js';
     import { initAgent } from './assets/js/agent-ui.js';
 
     const elements = {
@@ -273,7 +273,7 @@
             
             const targetLang = localStorage.getItem("lyricai_targetLang") || "English";
             const displayLang = langDisplayMap[targetLang] || targetLang;
-            document.getElementById('lang-badge').innerHTML = `<span class="material-symbols-outlined text-sm">translate</span> ${displayLang.toUpperCase()} TRANSLATION`;
+            document.getElementById('lang-badge').innerHTML = `<span class="material-symbols-outlined text-sm">translate</span> ${esc(displayLang.toUpperCase())} TRANSLATION`;
 
             initAgent(elements);
         }
