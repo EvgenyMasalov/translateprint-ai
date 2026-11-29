@@ -3,7 +3,7 @@ import os
 import uuid
 import jwt
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -14,6 +14,7 @@ from app.main import app
 from app.core.db_session import get_db, Base
 from app.models.database_models import User, Song
 from app.core.config import settings
+from app.core.rate_limit import limiter
 
 SECRET_KEY = settings.JWT_SECRET
 ALGORITHM = settings.ALGORITHM
@@ -53,6 +54,7 @@ class TestEdgeCases(unittest.TestCase):
 
     def setUp(self):
         self.client = TestClient(app)
+        limiter.reset()  # изоляция счётчиков между тестами
         # Clear DB before each test
         db = TestingSessionLocal()
         db.query(Song).delete()
@@ -117,22 +119,54 @@ class TestEdgeCases(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json()["lyrics"]), 100 * 1024)
 
-    # --- Webhook Edge Cases (Mocks) ---
+    # --- Webhook Edge Cases (auth + rate limit + provider failure) ---
 
-    @patch("httpx.AsyncClient.post")
-    def test_webhook_network_error(self, mock_post):
-        # Setup mock for httpx.AsyncClient.post (which call_llm uses)
-        mock_post.side_effect = httpx.ConnectError("Connection refused")
-        
-        # Override setting to ensure call_llm is triggered (avoiding the "mock-webhook" shortcut)
-        with patch.object(settings, 'N8N_ANALYZE_HARMONY_URL', "http://real-call.com"):
-            payload = {"lyrics": "fail me"}
-            response = self.client.post("/webhook/analyze-harmony", json=payload)
-            
-            # Should return 502 or 500 based on call_llm logic
-            self.assertIn(response.status_code, [502, 500])
-            if response.status_code == 502:
-                self.assertIn("Gateway error", response.json()["detail"])
+    def _auth_headers(self, email="webhook@test.com"):
+        password = "password123"
+        self.client.post("/register", json={
+            "first_name": "W", "last_name": "T", "email": email, "password": password,
+        })
+        token = self.client.post("/login", json={"email": email, "password": password}).json()["access_token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    def test_webhook_requires_auth(self):
+        response = self.client.post(
+            "/webhook/analyze-lyrics",
+            json={"chatInput": "hello", "targetLanguage": "Russian"},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_webhook_harmony_requires_auth(self):
+        response = self.client.post("/webhook/analyze-harmony", json={"lyrics": "hello"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_webhook_provider_failure_returns_502(self):
+        headers = self._auth_headers()
+        with patch("app.api.routers.webhooks.analyze_harmony_ai", new=AsyncMock(return_value=None)):
+            response = self.client.post(
+                "/webhook/analyze-harmony", json={"lyrics": "fail me"}, headers=headers
+            )
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("AI Provider failed", response.json()["detail"])
+
+    def test_webhook_rate_limit_returns_429(self):
+        headers = self._auth_headers("ratelimit@test.com")
+        with patch.object(settings, "AI_RATE_LIMIT_PER_MINUTE", 1), \
+                patch("app.api.routers.webhooks.analyze_harmony_ai", new=AsyncMock(return_value={"key": "C major"})):
+            first = self.client.post("/webhook/analyze-harmony", json={"lyrics": "hello"}, headers=headers)
+            second = self.client.post("/webhook/analyze-harmony", json={"lyrics": "hello"}, headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        self.assertIn("Retry-After", second.headers)
+
+    def test_webhook_rejects_oversized_payload(self):
+        headers = self._auth_headers("bigpayload@test.com")
+        response = self.client.post(
+            "/webhook/analyze-lyrics",
+            json={"chatInput": "A" * 20_001, "targetLanguage": "Russian"},
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 422)
 
 if __name__ == "__main__":
     unittest.main()

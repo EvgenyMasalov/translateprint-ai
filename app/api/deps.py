@@ -3,6 +3,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.core.db_session import get_db
+from app.core.rate_limit import check_ai_rate_limit
 from app.core.security import decode_access_token
 from app.models.database_models import User
 
@@ -26,3 +27,8 @@ def get_current_user(
             detail="User not found",
         )
     return user
+
+def get_rate_limited_user(current_user: User = Depends(get_current_user)) -> User:
+    """Аутентификация + лимит на дорогие AI-вызовы для текущего пользователя."""
+    check_ai_rate_limit(current_user.id)
+    return current_user

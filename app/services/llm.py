@@ -18,13 +18,13 @@ def log_debug(message: str):
     with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
         f.write(f"[{timestamp}] {message}\n")
 
-# Available Models (Verified with User Requirements and Polza AI)
+# Available Models (verified against Polza catalog + benchmark; prices in RUB per 1M tokens)
 MODELS = {
-    "lyrics": "anthracite-org/magnum-v4-72b",          # Structure, Metaphors, Translated Output
-    "harmony": "sao10k/l3.3-euryale-70b",               # Musical Harmony
-    "agent_manuscript": "thedrummer/rocinante-12b",      # Agent: Analyze Manuscript
-    "edited_results": "anthropic/claude-sonnet-4.6",    # Agent: Final Edited Results
-    "fallback": "anthropic/claude-sonnet-4.6"           # High-stability fallback
+    "lyrics": "google/gemini-3.1-flash-lite",           # 14.9 / 89.4 — анализ текста + построчник
+    "harmony": "tencent/hy-mt2-1.8b",                   # 5.2 / 21.0  — Musical Harmony (выбор заказчика)
+    "agent_manuscript": "thedrummer/skyfall-36b-v2",    # 65.1 / 94.7 — поэтическая обработка
+    "edited_results": "google/gemini-3.8-flash",        # 45.3 / 226.6 — финальная литературная редактура
+    "fallback": "anthropic/claude-haiku-5.5"            # 12.1 / 60.4 — страховка в бюджете 500 ₽/1M
 }
 
 async def call_llm(url: str, payload: dict):
@@ -45,8 +45,12 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
     """Direct call to Polza AI (OpenAI compatible)"""
     api_key = settings.POLZA_API_KEY.strip("<> ")
     if not api_key or "placeholder" in api_key:
-        log_debug("Warning: POLZA_API_KEY missing or placeholder.")
-        return None
+        log_debug("Error: POLZA_API_KEY is empty or contains a placeholder.")
+        raise HTTPException(
+            status_code=503,
+            detail="AI provider is not configured: POLZA_API_KEY is missing. "
+                   "Set it in .env and restart the backend.",
+        )
 
     log_debug(f"--- START AI REQUEST ---")
     log_debug(f"Model: {model}, Temp: {temperature}")
@@ -64,7 +68,10 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                     {"role": "system", "content": "You are a specialized musical and poetic assistant. You MUST return your response as a valid JSON object ONLY. DO NOT use conversational text. ALL KEYS MUST BE IN ENGLISH."},
                     {"role": "user", "content": prompt}
                 ],
-                "max_tokens": 3000,
+                # Потолок, а не расход: платим за фактические токены. Запас нужен
+                # reasoning-моделям (claude-haiku тратит ~1100 токенов на размышления,
+                # иначе ответ обрезается и JSON ломается).
+                "max_tokens": 6000,
                 "temperature": temperature
             }
             
@@ -79,6 +86,12 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
             
             if response.is_error:
                 log_debug(f"ERROR from Polza AI ({response.status_code}): {response.text}")
+                if response.status_code in (401, 403):
+                    raise HTTPException(
+                        status_code=503,
+                        detail="AI provider rejected the credentials (POLZA_API_KEY). "
+                               "Check the key in .env and restart the backend.",
+                    )
                 return None
                 
             result = response.json()
@@ -141,6 +154,9 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
             log_debug("JSON Repair failed to produce valid object.")
             return None
             
+        except HTTPException:
+            # Явные ошибки конфигурации ключа не должны превращаться в безликий 502.
+            raise
         except Exception as exc:
             log_debug(f"CRITICAL ERROR in call_polza_ai: {exc}")
             return None

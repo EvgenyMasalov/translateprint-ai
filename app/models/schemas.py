@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, List
 from datetime import datetime
 
@@ -59,26 +59,32 @@ class Token(BaseModel):
     access_token: str
     token_type: str
 
+# Лимиты для AI-эндпоинтов: ограничивают размер промпта (стоимость вызова)
+# и защищают от запросов-«бомб» на мегабайты текста.
+MAX_AI_TEXT = 20_000
+MAX_LANGUAGE = 50
+
+
 class WebhookLyricsRequest(BaseModel):
-    chatInput: str
-    targetLanguage: str
+    chatInput: str = Field(min_length=1, max_length=MAX_AI_TEXT)
+    targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
 
 class WebhookHarmonyRequest(BaseModel):
-    lyrics: str
+    lyrics: str = Field(min_length=1, max_length=MAX_AI_TEXT)
 
 class WebhookPoetRequest(BaseModel):
-    analysis: str
-    bridge: str
-    targetLanguage: str
-    literalTranslation: str
-    originalLyrics: str
-    metaphors: str
+    analysis: str = Field(default="", max_length=MAX_AI_TEXT)
+    bridge: str = Field(default="", max_length=MAX_AI_TEXT)
+    targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
+    literalTranslation: str = Field(default="", max_length=MAX_AI_TEXT)
+    originalLyrics: str = Field(min_length=1, max_length=MAX_AI_TEXT)
+    metaphors: str = Field(default="", max_length=MAX_AI_TEXT)
 
 class WebhookEditorRequest(BaseModel):
-    poetDraft: str
-    structure: str
-    mood: str
-    targetLanguage: str
+    poetDraft: str = Field(min_length=1, max_length=MAX_AI_TEXT)
+    structure: str = Field(default="", max_length=MAX_AI_TEXT)
+    mood: str = Field(default="", max_length=MAX_AI_TEXT)
+    targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
 
 class DonationRequest(BaseModel):
     level: str

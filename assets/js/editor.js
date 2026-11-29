@@ -181,7 +181,11 @@ async function analyzeLyrics(elements) {
             body: JSON.stringify({ chatInput: text, targetLanguage: elements.targetLang.value }) 
         });
         
-        if (!response.ok) { throw new Error(`Analysis service error: ${response.status}`); }
+        if (!response.ok) {
+            const errBody = await response.json().catch(() => ({}));
+            const detail = errBody.detail || `Analysis service error: ${response.status}`;
+            throw new Error(response.status === 429 ? `Too many requests. ${detail}` : detail);
+        }
         
         const data = await response.json();
         
