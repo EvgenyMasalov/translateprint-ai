@@ -23,6 +23,12 @@ MODELS = {
     "fallback": "anthropic/claude-haiku-5.5"            # 12.1 / 60.4 — страховка в бюджете 500 ₽/1M
 }
 
+# Транскрипция речи: openai/whisper-large-v3-turbo — самый дешёвый STT
+# в каталоге провайдера (0.048 ₽ за минуту аудио, проверено по каталогу и
+# живому вызову). Для сравнения: gigaam-v3 0.25 ₽/мин, whisper-1 0.73 ₽/мин.
+STT_MODEL = "openai/whisper-large-v3-turbo"
+STT_TIMEOUT = 180.0
+
 
 async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
     """Один вызов провайдера.
@@ -181,6 +187,75 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
         finally:
             log.debug("llm.finished model=%s elapsed_ms=%d",
                       model, int((time.monotonic() - started) * 1000))
+
+
+async def transcribe_audio(audio: bytes, mime_type: str = "audio/webm",
+                           language: str | None = None) -> str:
+    """Распознаёт речь из аудио через провайдера и возвращает текст.
+
+    Бросает HTTPException с понятным кодом: 503 — ключ/сеть, 504 — таймаут,
+    422 — провайдер отверг файл (слишком длинный, битый контейнер).
+    """
+    api_key = settings.POLZA_API_KEY.strip("<> ")
+    if not api_key or "placeholder" in api_key:
+        log.error("stt.not_configured reason=missing_or_placeholder_key")
+        raise HTTPException(
+            status_code=503,
+            detail="AI provider is not configured: POLZA_API_KEY is missing.",
+        )
+
+    started = time.monotonic()
+    log.info("stt.request model=%s bytes=%d mime=%s", STT_MODEL, len(audio), mime_type)
+
+    # Имя файла с расширением: провайдер определяет формат по нему.
+    extension = {
+        "audio/webm": "webm", "audio/ogg": "ogg", "audio/wav": "wav",
+        "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a",
+    }.get(mime_type, "webm")
+
+    data = {"model": STT_MODEL, "response_format": "json"}
+    if language:
+        data["language"] = language
+
+    async with httpx.AsyncClient(timeout=STT_TIMEOUT, trust_env=False) as client:
+        try:
+            response = await client.post(
+                f"{settings.POLZA_BASE_URL}/audio/transcriptions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                files={"file": (f"audio.{extension}", audio, mime_type)},
+                data=data,
+            )
+        except httpx.TimeoutException as exc:
+            log.error("stt.timeout elapsed_ms=%d", int((time.monotonic() - started) * 1000))
+            raise HTTPException(status_code=504, detail="Speech recognition timed out.") from exc
+        except httpx.RequestError as exc:
+            log.error("stt.network_error error=%s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="Speech recognition is unreachable.") from exc
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+
+    if response.is_error:
+        log.error("stt.http_error status=%d elapsed_ms=%d", response.status_code, elapsed_ms)
+        if response.status_code in (401, 403):
+            raise HTTPException(
+                status_code=503,
+                detail="AI provider rejected the credentials (POLZA_API_KEY).",
+            )
+        if 400 <= response.status_code < 500:
+            raise HTTPException(
+                status_code=422,
+                detail="Audio was rejected by the recognition service. Try a shorter recording.",
+            )
+        raise HTTPException(status_code=502, detail="Speech recognition failed.")
+
+    try:
+        text = (response.json().get("text") or "").strip()
+    except ValueError:
+        log.error("stt.bad_json elapsed_ms=%d", elapsed_ms)
+        raise HTTPException(status_code=502, detail="Speech recognition returned malformed data.")
+
+    log.info("stt.response chars=%d elapsed_ms=%d", len(text), elapsed_ms)
+    return text
 
 
 async def analyze_lyrics_ai(chat_input: str, target_language: str):

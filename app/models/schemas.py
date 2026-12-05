@@ -79,6 +79,9 @@ class Token(BaseModel):
 # и защищают от запросов-«бомб» на мегабайты текста.
 MAX_AI_TEXT = 20_000
 MAX_LANGUAGE = 50
+# ~6 МБ аудио после декодирования: минута opus весит порядка 100-200 КБ,
+# запас покрывает длинную запись, но не превращает запрос в бомбу.
+MAX_AUDIO_BASE64 = 8_000_000
 
 
 class WebhookLyricsRequest(BaseModel):
@@ -100,6 +103,13 @@ class WebhookEditorRequest(BaseModel):
     structure: str = Field(default="", max_length=MAX_AI_TEXT)
     mood: str = Field(default="", max_length=MAX_AI_TEXT)
     targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
+
+class WebhookTranscribeRequest(BaseModel):
+    # Аудио приходит в base64: это избавляет от зависимости python-multipart
+    # и позволяет переиспользовать общий JSON-путь apiFetch на клиенте.
+    audio_base64: str = Field(min_length=16, max_length=MAX_AUDIO_BASE64)
+    mime_type: str = Field(default="audio/webm", max_length=64)
+    language: str | None = Field(default=None, max_length=MAX_LANGUAGE)
 
 class DonationRequest(BaseModel):
     level: str

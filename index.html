@@ -97,11 +97,12 @@
 <body class="bg-background-light dark:bg-background-dark font-display text-slate-900 dark:text-slate-100 h-screen flex flex-col overflow-hidden">
 <header class="h-16 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md flex items-center justify-between px-6 z-50 shrink-0">
 <div class="flex items-center gap-6">
-<div class="flex items-center gap-2">
+<div class="relative group flex items-center gap-2">
 <div class="size-8 clay-button flex items-center justify-center text-slate-700 rounded-lg">
 <span class="material-symbols-outlined text-sm font-bold">auto_fix_high</span>
 </div>
 <span class="font-bold tracking-tight text-slate-800 dark:text-slate-100 text-lg">LyricAI <span class="text-[#FFB7B2] italic font-black ml-1">Studio</span></span>
+<div id="logo-tooltip" role="tooltip" class="pointer-events-none absolute left-0 top-full z-50 mt-4 w-96 max-w-[calc(100vw-3rem)] rounded-2xl bg-slate-900/95 px-4 py-3 text-xs font-medium leading-relaxed text-slate-100 opacity-0 shadow-xl ring-1 ring-white/10 transition-opacity duration-200 group-hover:opacity-100 dark:bg-slate-800 dark:ring-white/15">Line-by-line translation into any language, plus mood, poetic meter, rhythm and the lyric's main metaphors — all in one pass. Copy Lyrics opens the Agent for literary translation, polish and a set of chords to try.</div>
 </div>
 <nav class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
 <a class="px-3 py-1.5 bg-white dark:bg-slate-700 shadow-sm rounded-lg text-xs font-black text-slate-900 dark:text-slate-100" href="index.html">Editor</a>
@@ -146,16 +147,10 @@
 </div>
 <div class="h-16 border-t border-slate-100 dark:border-slate-800 px-6 flex items-center justify-between bg-white dark:bg-slate-900 shrink-0">
 <div class="flex items-center gap-2">
-<button class="p-2 text-slate-400 hover:text-slate-600 transition-colors flex items-center gap-1 text-sm font-semibold">
-<span class="material-symbols-outlined text-xl">format_bold</span>
-</button>
-<button class="p-2 text-slate-400 hover:text-slate-600 transition-colors flex items-center gap-1 text-sm font-semibold">
-<span class="material-symbols-outlined text-xl">format_italic</span>
-</button>
-<div class="h-4 w-[1px] bg-slate-200 mx-2"></div>
-<button class="p-2 text-slate-400 hover:text-slate-600 transition-colors flex items-center gap-1 text-sm font-semibold">
-<span class="material-symbols-outlined text-xl">mic</span>
-<span>Record</span>
+<button id="record-btn" class="group relative p-2 text-slate-400 hover:text-slate-600 transition-colors flex items-center gap-1 text-sm font-semibold" aria-label="Hold to record speech and insert the transcribed text">
+<span id="record-icon" class="material-symbols-outlined text-xl">mic</span>
+<span id="record-label">Record</span>
+<span class="pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-xl bg-slate-900/95 px-3 py-1.5 text-[10px] font-semibold text-slate-100 opacity-0 shadow-lg ring-1 ring-white/10 transition-opacity duration-200 group-hover:opacity-100 dark:bg-slate-800">Hold to record · release to insert</span>
 </button>
 </div>
 <div class="flex items-center gap-4">
@@ -455,6 +450,7 @@
         poet: document.getElementById('poet-output'),
         targetLang: document.getElementById('target-language'),
         copyLyricsBtn: document.getElementById('copy-lyrics-btn'),
+        recordBtn: document.getElementById('record-btn'),
         librarySidebar: document.getElementById('library-sidebar'),
         libraryOverlay: document.getElementById('library-overlay'),
         songList: document.getElementById('song-list-container'),

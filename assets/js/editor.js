@@ -25,6 +25,8 @@ export async function initEditor(elements) {
     elements.analyzeBtn.onclick = () => analyzeLyrics(elements);
     
     elements.copyLyricsBtn.onclick = () => copyLyrics(elements);
+
+    initRecordButton(elements);
     
     elements.reportBtn.onclick = () => generatePDF(elements);
 
@@ -473,4 +475,208 @@ async function generatePDF(elements) {
     
     elements.reportBtn.innerHTML = originalHtml;
     elements.reportBtn.disabled = false;
+}
+
+// --- Запись речи (push-to-talk) -------------------------------------------
+// Кнопка Record работает по удержанию: pointerdown начинает запись,
+// отпускание останавливает и отправляет аудио на /webhook/transcribe.
+// Распознаёт провайдер (whisper-large-v3-turbo), текст вставляется в каретку.
+const STT_MAX_RECORD_MS = 60_000;   // защита от «забыл отпустить»
+const STT_MIN_RECORD_MS = 600;      // короче — случайный клик, не отправляем
+
+export function initRecordButton(elements) {
+    const btn = elements.recordBtn;
+    const input = elements.lyricsInput;
+    if (!btn || !input || btn.dataset.recordReady === '1') return;
+    btn.dataset.recordReady = '1';
+
+    const label = btn.querySelector('#record-label');
+    const icon = btn.querySelector('#record-icon');
+
+    let recorder = null;
+    let stream = null;
+    let chunks = [];
+    let startedAt = 0;
+    let maxTimer = null;
+    let busy = false;
+    let releaseRequested = false;
+
+    function setState(state) {
+        btn.classList.remove('text-slate-400', 'hover:text-slate-600', 'text-red-500', 'text-primary');
+        if (state === 'recording') {
+            btn.classList.add('text-red-500');
+            label.textContent = 'Recording…';
+            icon.textContent = 'stop_circle';
+        } else if (state === 'transcribing') {
+            btn.classList.add('text-primary');
+            label.textContent = 'Transcribing…';
+            icon.textContent = 'hourglass_top';
+        } else {
+            btn.classList.add('text-slate-400', 'hover:text-slate-600');
+            label.textContent = 'Record';
+            icon.textContent = 'mic';
+        }
+    }
+
+    function releaseMic() {
+        clearTimeout(maxTimer);
+        maxTimer = null;
+        if (stream) {
+            stream.getTracks().forEach((track) => track.stop());
+            stream = null;
+        }
+        recorder = null;
+        chunks = [];
+    }
+
+    async function startRecording() {
+        if (busy || recorder) return;
+        releaseRequested = false;
+
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+            showToast('Recording is not supported in this browser.', 'error');
+            return;
+        }
+
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (err) {
+            const denied = err && err.name === 'NotAllowedError';
+            showToast(denied
+                ? 'Microphone access denied. Allow it in the browser settings.'
+                : 'Could not access the microphone.', 'error');
+            releaseMic();
+            return;
+        }
+
+        const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+        const mime = candidates.find((type) => window.MediaRecorder.isTypeSupported(type)) || '';
+        recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        chunks = [];
+        startedAt = Date.now();
+
+        recorder.ondataavailable = (event) => {
+            if (event.data && event.data.size > 0) chunks.push(event.data);
+        };
+
+        recorder.onstop = () => {
+            const duration = Date.now() - startedAt;
+            const type = (chunks[0] && chunks[0].type || mime || 'audio/webm').split(';')[0];
+            const blob = new Blob(chunks, { type });
+            releaseMic();
+
+            if (duration < STT_MIN_RECORD_MS) {
+                setState('idle');
+                return;
+            }
+            if (!blob.size) {
+                setState('idle');
+                showToast('Nothing was recorded.', 'error');
+                return;
+            }
+            transcribe(blob, duration);
+        };
+
+        recorder.start();
+        setState('recording');
+        maxTimer = setTimeout(() => stopRecording(), STT_MAX_RECORD_MS);
+
+        // Кнопку отпустили, пока браузер запрашивал микрофон: не начинаем
+        // «запись в пустоту», иначе она шла бы до таймаута.
+        if (releaseRequested) stopRecording();
+    }
+
+    function stopRecording() {
+        if (!recorder) {
+            releaseRequested = true;
+            return;
+        }
+        if (recorder.state === 'recording') {
+            try {
+                recorder.stop();
+            } catch (err) {
+                releaseMic();
+                setState('idle');
+            }
+        }
+    }
+
+    function insertText(text) {
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? input.value.length;
+        const before = input.value.slice(0, start);
+        const after = input.value.slice(end);
+        const prefix = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+        const inserted = prefix + text;
+        input.value = before + inserted + after;
+        const caret = (before + inserted).length;
+        input.setSelectionRange(caret, caret);
+        // Событие input нужно, чтобы сработало автосохранение черновика.
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+    }
+
+    async function transcribe(blob, duration) {
+        busy = true;
+        setState('transcribing');
+        try {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            let binary = '';
+            const CHUNK = 0x8000;
+            for (let i = 0; i < bytes.length; i += CHUNK) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+            }
+
+            const response = await apiFetch('/webhook/transcribe', {
+                method: 'POST',
+                body: JSON.stringify({
+                    audio_base64: btoa(binary),
+                    mime_type: blob.type || 'audio/webm',
+                }),
+            });
+
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                throw new Error(data.detail || 'Transcription failed.');
+            }
+
+            const { text } = await response.json();
+            if (!text) {
+                showToast('No speech recognised.', 'error');
+                return;
+            }
+
+            insertText(text);
+            showToast(`Inserted ${Math.round(duration / 1000)}s of speech.`, 'success');
+        } catch (err) {
+            showToast(err.message || 'Transcription failed.', 'error');
+        } finally {
+            busy = false;
+            setState('idle');
+        }
+    }
+
+    btn.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;              // только левая кнопка
+        event.preventDefault();                      // не выделяем текст кнопки
+        if (btn.setPointerCapture) btn.setPointerCapture(event.pointerId);
+        startRecording();
+    });
+    btn.addEventListener('pointerup', stopRecording);
+    btn.addEventListener('pointercancel', stopRecording);
+    btn.addEventListener('lostpointercapture', stopRecording);
+
+    // Клавиатура: Space/Enter удерживают запись так же, как мышь.
+    btn.addEventListener('keydown', (event) => {
+        if ((event.code === 'Space' || event.code === 'Enter') && !event.repeat) {
+            event.preventDefault();
+            startRecording();
+        }
+    });
+    btn.addEventListener('keyup', (event) => {
+        if (event.code === 'Space' || event.code === 'Enter') {
+            event.preventDefault();
+            stopRecording();
+        }
+    });
 }
