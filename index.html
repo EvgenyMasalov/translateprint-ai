@@ -106,7 +106,7 @@
 </div>
 <nav class="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
 <a class="px-3 py-1.5 bg-white dark:bg-slate-700 shadow-sm rounded-lg text-xs font-black text-slate-900 dark:text-slate-100" href="index.html">Editor</a>
-<a id="nav-agent" class="px-3 py-1.5 transition-all duration-300 opacity-50 cursor-not-allowed pointer-events-none text-xs font-bold text-slate-500" href="agent.html">Agent</a>
+<a id="nav-agent" class="px-3 py-1.5 transition-all duration-300 opacity-50 pointer-events-none text-xs font-bold text-slate-500" href="agent.html" aria-disabled="true" tabindex="-1">Agent</a>
 </nav>
 </div>
 <div class="flex items-center gap-4">
@@ -114,9 +114,12 @@
     <span class="material-symbols-outlined text-lg">volunteer_activism</span>
     <span class="text-xs font-black uppercase tracking-wider">Donate</span>
 </button>
-<button id="toggle-library-btn" class="size-9 clay-button flex items-center justify-center text-slate-700 rounded-full border-2 border-primary/20 ring-4 ring-white shadow-sm" title="My Songs">
+<div class="relative group">
+<button id="toggle-library-btn" class="size-9 clay-button flex items-center justify-center text-slate-700 rounded-full border-2 border-primary/20 ring-4 ring-white shadow-sm" aria-label="My Songs">
     <span class="material-symbols-outlined text-lg">library_music</span>
 </button>
+<div id="library-tooltip" role="tooltip" class="pointer-events-none absolute right-0 top-full z-50 mt-3 w-80 max-w-[calc(100vw-3rem)] rounded-2xl bg-slate-900/95 px-4 py-3 text-left text-xs font-medium leading-relaxed text-slate-100 opacity-0 shadow-xl ring-1 ring-white/10 transition-opacity duration-200 group-hover:opacity-100 dark:bg-slate-800 dark:ring-white/15">Saved songs are collected here — reopen any draft and keep working from the exact line.</div>
+</div>
 <div id="user-info" class="hidden flex items-center gap-4">
     <div class="flex flex-col items-end">
         <span id="user-name" class="text-xs font-bold text-slate-700 dark:text-slate-200"></span>
@@ -231,8 +234,9 @@
 <span class="material-symbols-outlined text-slate-400 text-2xl">translate</span>
 <span class="font-bold tracking-tight text-slate-800 dark:text-slate-100 text-lg">LyricAI <span class="text-[#FFB7B2] italic font-black ml-1">Studio</span></span>
 </div>
-<div class="relative mt-2">
-<select id="target-language" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600 dark:text-slate-300 appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all">
+</div>
+<div class="relative mt-3 w-full">
+<select id="target-language" class="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl py-2.5 pl-4 pr-10 text-sm font-bold text-slate-600 dark:text-slate-300 appearance-none cursor-pointer truncate focus:outline-none focus:ring-2 focus:ring-primary/30 transition-all">
 <option value="English">English</option>
 <option value="English Slang">English Slang</option>
 <option value="American English">American English</option>
@@ -252,9 +256,44 @@
 <option value="Norwegian">Norwegian (Norsk)</option>
 <option value="Polish">Polish (Polski)</option>
 <option value="Ukrainian">Ukrainian (Українська)</option>
+<option value="Armenian">Armenian (հայերէն / հայերեն)</option>
+<option value="Basque">Basque (euskara)</option>
+<option value="Belarusian">Belarusian</option>
+<option value="Bengali">Bengali (Bangla)</option>
+<option value="Bulgarian">Bulgarian (български)</option>
+<option value="Burmese">Burmese (Myanmar)</option>
+<option value="Catalan">Catalan (català)</option>
+<option value="Czech">Czech (český)</option>
+<option value="Danish">Danish (dansk)</option>
+<option value="Estonian">Estonian (eesti)</option>
+<option value="Finnish">Finnish (suomi)</option>
+<option value="Georgian">Georgian (kartuli)</option>
+<option value="Haitian Creole">Haitian Creole (kreyòl ayisyen)</option>
+<option value="Hausa">Hausa (Harshen)</option>
+<option value="Hebrew">Hebrew (Ivrit)</option>
+<option value="Hindi">Hindi (Hindī)</option>
+<option value="Hungarian">Hungarian (magyar)</option>
+<option value="Icelandic">Icelandic (íslenska)</option>
+<option value="Irish">Irish (Irish Gaelic)</option>
+<option value="Jamaican Patois">Jamaican Patois (Patwa, Jamiekan)</option>
+<option value="Kazakh">Kazakh (qazaqşa)</option>
+<option value="Khmer">Khmer (Cambodian)</option>
+<option value="Latvian">Latvian (latviešu)</option>
+<option value="Lithuanian">Lithuanian (lietuvių)</option>
+<option value="Modern Greek">Modern Greek (Νέα Ελληνικά)</option>
+<option value="Persian">Persian (Farsi)</option>
+<option value="Romanian">Romanian (română)</option>
+<option value="Scottish Gaelic">Scottish Gaelic (Gàidhlig)</option>
+<option value="Serbian">Serbian (srpski)</option>
+<option value="Slovak">Slovak (slovenský)</option>
+<option value="Slovenian">Slovenian (slovenščina)</option>
+<option value="Swahili">Swahili (Kiswahili)</option>
+<option value="Tatar">Tatar (tatarça / تاتارچا, تاتار تلی)</option>
+<option value="Thai">Thai (Phasa Thai)</option>
+<option value="Vietnamese">Vietnamese (tiếng Việt)</option>
+<option value="Yiddish">Yiddish (yidish)</option>
 </select>
 <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">expand_more</span>
-</div>
 </div>
 </div>
 </div>

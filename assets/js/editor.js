@@ -6,6 +6,39 @@ import { logout } from './auth.js';
 let currentSongId = localStorage.getItem('lyricai_current_song_id');
 let allSongs = [];
 
+// Навигационная ссылка Agent: пока перевода нет — приглушена, после Copy Lyrics
+// становится визуально идентичной активной вкладке Editor.
+//
+// Активное состояние не описывается списком классов повторно: хелпер копирует
+// className у самой вкладки Editor, поэтому стили не разъедутся, если вёрстку
+// навбара поменяют. Список ниже — только для выключенного состояния.
+const NAV_AGENT_BASE = ["px-3", "py-1.5", "transition-all", "duration-300"];
+const NAV_AGENT_DISABLED = ["opacity-50", "pointer-events-none", "text-xs", "font-bold", "text-slate-500"];
+
+export function setAgentNavState(elements, enabled) {
+    const nav = elements.navAgent;
+    if (!nav) return;
+
+    if (enabled) {
+        const editorTab = document.querySelector('nav a[href="index.html"]');
+        nav.className = editorTab
+            ? editorTab.className
+            : [...NAV_AGENT_BASE, "bg-white", "dark:bg-slate-700", "shadow-sm", "rounded-lg",
+               "text-xs", "font-black", "text-slate-900", "dark:text-slate-100"].join(" ");
+    } else {
+        nav.className = [...NAV_AGENT_BASE, ...NAV_AGENT_DISABLED].join(" ");
+    }
+
+    // Выключенная ссылка не должна попадать в обход с клавиатуры и объявляться
+    // скринридером как доступная.
+    nav.setAttribute("aria-disabled", enabled ? "false" : "true");
+    nav.tabIndex = enabled ? 0 : -1;
+
+    // cursor-not-allowed не ставим ни в одном состоянии: у активной <a href>
+    // браузер сам показывает «руку», а выключенную перехватывает pointer-events.
+    nav.classList.remove("cursor-not-allowed", "cursor-pointer");
+}
+
 export async function initEditor(elements) {
     // Session check and profile
     const user = await fetchProfileData(elements);
@@ -51,7 +84,7 @@ export async function initEditor(elements) {
     
     // Enable Agent link if we already have a translation
     if (localStorage.getItem("lyricai_translation")) {
-        elements.navAgent.classList.remove("opacity-50", "pointer-events-none");
+        setAgentNavState(elements, true);
     }
 }
 
@@ -275,7 +308,7 @@ async function analyzeLyrics(elements) {
         localStorage.setItem("lyricai_chords_verse", music.chords_verse || "");
         localStorage.setItem("lyricai_chords_chorus", music.chords_chorus || "");
 
-        elements.navAgent.classList.remove("opacity-50", "pointer-events-none");
+        setAgentNavState(elements, true);
         saveSong(elements, true);
     } catch (err) { showToast(err.message, "error"); } 
     finally { 
@@ -303,7 +336,7 @@ async function copyLyrics(elements) {
     localStorage.setItem("lyricai_title", elements.songTitle.value || "Untitled");
     localStorage.setItem("lyricai_original", elements.lyricsInput.value);
     localStorage.setItem("lyricai_translation", text);
-    elements.navAgent.classList.remove("opacity-50", "pointer-events-none");
+    setAgentNavState(elements, true);
 
     const originalHtml = elements.copyLyricsBtn.innerHTML;
     elements.copyLyricsBtn.innerHTML = `<span class="material-symbols-outlined text-green-500 text-sm">check</span> COPIED!`;
@@ -402,7 +435,7 @@ async function loadSong(elements, id) {
         localStorage.setItem("lyricai_chords_chorus", song.chords_chorus || "");
 
         toggleLibrary(elements, false);
-        if (song.lyrics) elements.navAgent.classList.remove("opacity-50", "pointer-events-none");
+        if (song.lyrics) setAgentNavState(elements, true);
     } catch (err) {
         console.error("[Editor] Load song failed:", err);
         showToast(err.message, "error");
@@ -437,7 +470,7 @@ function resetEditor(elements) {
     elements.mood.innerHTML = 'Waiting...';
     elements.metaphors.innerHTML = 'Awaiting AI creative...';
     elements.poet.innerHTML = 'Awaiting AI creative generation...';
-    elements.navAgent.classList.add("opacity-50", "pointer-events-none");
+    setAgentNavState(elements, false);
 }
 
 async function generatePDF(elements) {

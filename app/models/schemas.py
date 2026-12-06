@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.languages import LANGUAGE_VALUES
+
 # Пределы для пароля: bcrypt учитывает максимум 72 байта (в 5.x на большем
 # значении бросает ValueError), поэтому длина ограничена сверху, а не «как-нибудь».
 PASSWORD_MIN = 12
@@ -84,25 +86,40 @@ MAX_LANGUAGE = 50
 MAX_AUDIO_BASE64 = 8_000_000
 
 
-class WebhookLyricsRequest(BaseModel):
-    chatInput: str = Field(min_length=1, max_length=MAX_AI_TEXT)
+class _TargetLanguageInput(BaseModel):
+    """Общая часть запросов, которым нужен язык перевода.
+
+    Список языков живёт в одном месте — app/core/languages.py. Неизвестный
+    язык отвергается с 422: иначе он молча уходит в промпт, и модель начинает
+    выдумывать перевод на несуществующий язык.
+    """
+
     targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
+
+    @field_validator("targetLanguage")
+    @classmethod
+    def _supported_language(cls, value: str) -> str:
+        if value not in LANGUAGE_VALUES:
+            raise ValueError("Unsupported target language.")
+        return value
+
+
+class WebhookLyricsRequest(_TargetLanguageInput):
+    chatInput: str = Field(min_length=1, max_length=MAX_AI_TEXT)
 
 class WebhookHarmonyRequest(BaseModel):
     lyrics: str = Field(min_length=1, max_length=MAX_AI_TEXT)
 
-class WebhookPoetRequest(BaseModel):
+class WebhookPoetRequest(_TargetLanguageInput):
     analysis: str = Field(default="", max_length=MAX_AI_TEXT)
-    targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
     literalTranslation: str = Field(default="", max_length=MAX_AI_TEXT)
     originalLyrics: str = Field(min_length=1, max_length=MAX_AI_TEXT)
     metaphors: str = Field(default="", max_length=MAX_AI_TEXT)
 
-class WebhookEditorRequest(BaseModel):
+class WebhookEditorRequest(_TargetLanguageInput):
     poetDraft: str = Field(min_length=1, max_length=MAX_AI_TEXT)
     structure: str = Field(default="", max_length=MAX_AI_TEXT)
     mood: str = Field(default="", max_length=MAX_AI_TEXT)
-    targetLanguage: str = Field(min_length=2, max_length=MAX_LANGUAGE)
 
 class WebhookTranscribeRequest(BaseModel):
     # Аудио приходит в base64: это избавляет от зависимости python-multipart
