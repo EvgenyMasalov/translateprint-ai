@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db_session import Base
@@ -58,3 +58,22 @@ class Song(Base):
 
     # Relationship
     owner: Mapped["User"] = relationship(back_populates="songs")
+
+
+class Donation(Base):
+    """Тестовый донат: деньги не списываются, факт вклада фиксируется в БД.
+
+    Режим подписан статусом "test", чтобы такие записи нельзя было спутать с
+    реальными платежами, когда появится настоящий платёжный провайдер.
+    """
+
+    __tablename__ = "donations"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    user_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    tier: Mapped[str] = mapped_column(String, nullable=False, default="Supporter")
+    amount_usd: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="test")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=_now, index=True)

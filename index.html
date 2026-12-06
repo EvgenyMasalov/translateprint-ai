@@ -399,9 +399,20 @@
                 </button>
             </div>
 
+            <div class="mb-8" id="donation-progress">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Campaign progress</span>
+                    <span class="text-[10px] font-black text-slate-500"><span id="donation-raised">$0</span> / <span id="donation-goal">$1000</span></span>
+                </div>
+                <div class="h-2 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800">
+                    <div id="donation-progress-fill" class="h-full rounded-full bg-primary transition-all duration-700 ease-out" style="width: 0%"></div>
+                </div>
+                <p id="donation-backers" class="mt-2 text-[10px] font-bold text-slate-400 uppercase">No contributions yet</p>
+            </div>
+
             <div class="grid grid-cols-3 gap-6 mb-10">
                 <!-- Tier 1 -->
-                <div class="p-6 bg-slate-50 dark:bg-slate-950 rounded-3xl border-2 border-transparent hover:border-primary/30 transition-all cursor-pointer group">
+                <div class="p-6 bg-slate-50 dark:bg-slate-950 rounded-3xl border-2 border-transparent hover:border-primary/30 transition-all cursor-pointer group" data-tier="Supporter" data-amount="5" role="button" tabindex="0">
                     <div class="size-10 rounded-xl bg-primary/20 flex items-center justify-center text-slate-700 mb-4 group-hover:scale-110 transition-transform">
                         <span class="material-symbols-outlined text-xl">favorite</span>
                     </div>
@@ -410,7 +421,7 @@
                     <p class="text-[10px] text-slate-500 leading-relaxed">Basic support to keep the servers humming.</p>
                 </div>
                 <!-- Tier 2 -->
-                <div class="p-6 bg-primary/5 dark:bg-primary/10 rounded-3xl border-2 border-primary/50 shadow-xl shadow-primary/5 cursor-pointer relative overflow-hidden group">
+                <div class="p-6 bg-primary/5 dark:bg-primary/10 rounded-3xl border-2 border-primary/50 shadow-xl shadow-primary/5 cursor-pointer relative overflow-hidden group" data-tier="Artist" data-amount="15" role="button" tabindex="0">
                     <div class="absolute top-0 right-0 bg-primary text-slate-700 text-[8px] font-black px-3 py-1 rounded-bl-xl uppercase tracking-tighter">Most Popular</div>
                     <div class="size-10 rounded-xl bg-primary flex items-center justify-center text-slate-700 mb-4 group-hover:scale-110 transition-transform">
                         <span class="material-symbols-outlined text-xl">star</span>
@@ -420,7 +431,7 @@
                     <p class="text-[10px] text-slate-500 leading-relaxed">Full access to advanced analysis & PDF exports.</p>
                 </div>
                 <!-- Tier 3 -->
-                <div class="p-6 bg-slate-50 dark:bg-slate-950 rounded-3xl border-2 border-transparent hover:border-accent/30 transition-all cursor-pointer group">
+                <div class="p-6 bg-slate-50 dark:bg-slate-950 rounded-3xl border-2 border-transparent hover:border-accent/30 transition-all cursor-pointer group" data-tier="Label" data-amount="49" role="button" tabindex="0">
                     <div class="size-10 rounded-xl bg-accent/20 flex items-center justify-center text-slate-700 mb-4 group-hover:scale-110 transition-transform">
                         <span class="material-symbols-outlined text-xl">rocket_launch</span>
                     </div>
@@ -453,7 +464,7 @@
                 <button id="process-donation-btn" class="w-full clay-button py-5 rounded-2xl font-black text-slate-700 shadow-xl text-lg tracking-tight hover:scale-[1.02] active:scale-95 transition-all">
                     COMPLETE CONTRIBUTION
                 </button>
-                <p class="text-center text-[10px] font-bold text-slate-400 uppercase tracking-widest">Secured by LyricAI Sandbox Payments</p>
+                <p class="text-center text-[10px] font-bold text-slate-400 uppercase tracking-widest">Sandbox mode · no real charge · contributions are recorded for testing</p>
             </div>
 
             <div id="success-zone" class="hidden text-center py-10 space-y-6">
@@ -475,6 +486,7 @@
     import { checkSession } from './assets/js/auth.js';
     import { applyTheme, toggleTheme } from './assets/js/ui-utils.js';
     import { initEditor } from './assets/js/editor.js';
+    import { initDonation } from './assets/js/donate.js';
 
     const elements = {
         lyricsInput: document.getElementById('lyrics-input'),
@@ -516,8 +528,9 @@
             document.getElementById('user-name').textContent = `${user.first_name} ${user.last_name}`;
             document.getElementById('user-avatar').src = user.avatar_url || `https://ui-avatars.com/api/?name=${user.first_name}+${user.last_name}&background=B5EAD7&color=475569`;
             if (elements.donateBtn) elements.donateBtn.classList.remove('hidden');
-            
+
             initEditor(elements);
+            initDonation(elements);
         }
     }
 

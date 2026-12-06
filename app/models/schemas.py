@@ -128,5 +128,23 @@ class WebhookTranscribeRequest(BaseModel):
     mime_type: str = Field(default="audio/webm", max_length=64)
     language: str | None = Field(default=None, max_length=MAX_LANGUAGE)
 
-class DonationRequest(BaseModel):
-    level: str
+#
+# Поддержка проекта: тестовый режим.
+# Суммы тарифов и цель кампании живут здесь, чтобы фронтенд и бэкенд считали
+# прогресс одинаково. Деньги не списываются — записывается только факт вклада.
+DONATION_TIERS: dict[str, int] = {"Supporter": 5, "Artist": 15, "Label": 49}
+DONATION_GOAL_USD = 1000
+DONATION_MAX_USD = 1000
+
+
+class DonationCreate(BaseModel):
+    tier: str = Field(min_length=3, max_length=32)
+    # Необязательно: если не передано, берётся цена тарифа.
+    amount_usd: int | None = Field(default=None, ge=1, le=DONATION_MAX_USD)
+
+    @field_validator("tier")
+    @classmethod
+    def _known_tier(cls, value: str) -> str:
+        if value not in DONATION_TIERS:
+            raise ValueError("Unknown support tier.")
+        return value
