@@ -12,6 +12,23 @@ const MODEL_LABELS = {
     editor: "Gemini 4 Neon", // google/gemini-4-neon
 };
 
+// Бэкенд возвращает model_used: если основная модель недоступна у провайдера,
+// ответ приходит от резервной. Бейдж должен называть ту, что реально ответила,
+// иначе интерфейс приписывает результат неработающей модели.
+const MODEL_ID_LABELS = {
+    "gemini-4-neon": "Gemini 4 Neon",
+    "gemini-3.8-flash": "Gemini 3.8 Flash",
+    "claude-haiku": "Claude Haiku",
+    "skyfall": "Skyfall-36B",
+    "hy-mt2": "HY-MT2",
+};
+
+function labelForModel(modelId, fallbackLabel) {
+    if (!modelId) return fallbackLabel;
+    const key = Object.keys(MODEL_ID_LABELS).find((fragment) => modelId.includes(fragment));
+    return key ? MODEL_ID_LABELS[key] : fallbackLabel;
+}
+
 const METHOD_LABELS = {
     agent: `Verified by ${MODEL_LABELS.agent}`,
     editor: `Polished by ${MODEL_LABELS.editor}`,
@@ -55,7 +72,13 @@ function loadInitialData(elements) {
     if (refined) {
         elements.resultBody.innerHTML = refined.split('\n').map(l => `<p>${esc(l)}</p>`).join('');
         const method = normalizeMethod(localStorage.getItem("lyricai_last_refined_method"));
-        updateStatusBadge(METHOD_LABELS[method]);
+        if (method === "editor") {
+            // Показываем модель, которая реально ответила в прошлый раз.
+            const savedModel = localStorage.getItem("lyricai_last_refined_model");
+            updateStatusBadge(`Polished by ${labelForModel(savedModel, MODEL_LABELS.editor)}`);
+        } else {
+            updateStatusBadge(METHOD_LABELS[method]);
+        }
     }
 
     updateHarmonyDisplay();
@@ -214,9 +237,11 @@ async function polishWithEditor(elements) {
             
             elements.resultBody.innerHTML = formatResultText(output);
             localStorage.setItem("lyricai_refined", typeof output === 'string' ? output : JSON.stringify(output));
+            const editorMethod = `Polished by ${labelForModel(data.model_used, MODEL_LABELS.editor)}`;
             localStorage.setItem("lyricai_last_refined_method", "editor");
-            updateStatusBadge(METHOD_LABELS.editor);
-            showToast(METHOD_LABELS.editor, "success");
+            localStorage.setItem("lyricai_last_refined_model", data.model_used || "");
+            updateStatusBadge(editorMethod);
+            showToast(editorMethod, "success");
         } else {
             const err = await response.json().catch(() => ({}));
             throw new Error(err.detail || `${MODEL_LABELS.editor} polish failed.`);

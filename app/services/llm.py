@@ -258,13 +258,28 @@ async def transcribe_audio(audio: bytes, mime_type: str = "audio/webm",
     return text
 
 
+async def _call_with_fallback(prompt: str, primary: str, phase: str) -> tuple[dict | None, str]:
+    """Первый вызов, при отказе — резервная модель.
+
+    Провайдер регулярно отвечает 503 SERVICE_UNAVAILABLE (целый шлюз модели
+    лежит) или 429 на отдельные модели. Одна недоступная модель не должна
+    ломать сценарий целиком, поэтому стадия повторяется на резервной модели,
+    а вызывающий код получает ещё и имя модели, которая реально ответила —
+    чтобы интерфейс не подписывал результат не тем именем.
+    """
+    result = await call_polza_ai(prompt, primary)
+    if result:
+        return result, primary
+
+    fallback = MODELS["fallback"]
+    log.warning("llm.fallback phase=%s primary=%s fallback=%s", phase, primary, fallback)
+    result = await call_polza_ai(prompt, fallback)
+    return (result, fallback) if result else (None, primary)
+
+
 async def analyze_lyrics_ai(chat_input: str, target_language: str):
     prompt = LYRICS_ANALYSIS_PROMPT.format(lyrics=chat_input, target_language=target_language)
-    result = await call_polza_ai(prompt, MODELS["lyrics"])
-    if not result:
-        log.warning("llm.fallback model=%s reason=empty_result", MODELS["fallback"])
-        result = await call_polza_ai(prompt, MODELS["fallback"])
-    return result
+    return await _call_with_fallback(prompt, MODELS["lyrics"], "analyze_lyrics")
 
 
 async def analyze_harmony_ai(lyrics: str):
@@ -275,7 +290,7 @@ async def literary_editor_ai(poet_draft: str, structure: str, mood: str, target_
     prompt = DEEP_POLISH_PROMPT.format(
         poet_draft=poet_draft, structure=structure, mood=mood, target_language=target_language
     )
-    return await call_polza_ai(prompt, MODELS["edited_results"])
+    return await _call_with_fallback(prompt, MODELS["edited_results"], "literary_editor")
 
 
 async def poet_agent_ai(original_lyrics: str, analysis: str, metaphors: str, target_language: str, literal_translation: str):
@@ -286,8 +301,4 @@ async def poet_agent_ai(original_lyrics: str, analysis: str, metaphors: str, tar
         target_language=target_language,
         literal_translation=literal_translation
     )
-    result = await call_polza_ai(prompt, MODELS["agent_manuscript"])
-    if not result:
-        log.warning("llm.fallback model=%s reason=empty_result phase=poet_agent", MODELS["fallback"])
-        result = await call_polza_ai(prompt, MODELS["fallback"])
-    return result
+    return await _call_with_fallback(prompt, MODELS["agent_manuscript"], "poet_agent")

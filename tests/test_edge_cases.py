@@ -12,6 +12,7 @@ from app.core.rate_limit import limiter
 # Import app components
 from app.main import app
 from app.models.database_models import Song, User
+from app.services.llm import MODELS
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -210,6 +211,38 @@ class TestEdgeCases(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 502)
         self.assertIn("AI Provider failed", response.json()["detail"])
+
+    def test_literary_editor_falls_back_when_primary_is_down(self):
+        headers = self._auth_headers("polishfallback@test.com")
+        # Провайдер ответил 503 на основную модель: сервис должен повторить
+        # стадию на резервной и вернуть имя той модели, что реально ответила.
+        primary_down = AsyncMock(side_effect=[None, {"editor_output": "Отполировано."}])
+        with patch("app.services.llm.call_polza_ai", new=primary_down):
+            response = self.client.post(
+                "/webhook/literary-editor",
+                json={"poetDraft": "Черновик", "targetLanguage": "Russian"},
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["editor_output"], "Отполировано.")
+        self.assertEqual(body["model_used"], MODELS["fallback"])
+        self.assertEqual(primary_down.await_count, 2)
+
+    def test_literary_editor_reports_primary_model_when_it_answers(self):
+        headers = self._auth_headers("polishprimary@test.com")
+        primary_ok = AsyncMock(return_value={"editor_output": "Готово."})
+        with patch("app.services.llm.call_polza_ai", new=primary_ok):
+            response = self.client.post(
+                "/webhook/literary-editor",
+                json={"poetDraft": "Черновик", "targetLanguage": "Russian"},
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["model_used"], MODELS["edited_results"])
+        self.assertEqual(primary_ok.await_count, 1)
 
     def test_webhook_rate_limit_returns_429(self):
         headers = self._auth_headers("ratelimit@test.com")

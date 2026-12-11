@@ -28,32 +28,47 @@ router = APIRouter()
 # AI_RATE_LIMIT_PER_MINUTE (см. app/core/rate_limit.py).
 
 
+# Подсказка для 502: чаще всего это не наш баг, а недоступная модель.
+# Провайдер отвечает 503 SERVICE_UNAVAILABLE или 429, и обе стадии (основная
+# и резервная) могут упереться в это одновременно.
+_PROVIDER_HINT = " The provider may be temporarily unavailable — try again later."
+
+
 @router.post("/webhook/analyze-lyrics")
 async def analyze_lyrics(req: WebhookLyricsRequest, _user: User = Depends(get_rate_limited_user)):
-    result = await analyze_lyrics_ai(req.chatInput, req.targetLanguage)
+    result, model_used = await analyze_lyrics_ai(req.chatInput, req.targetLanguage)
     if not result:
-        raise HTTPException(status_code=502, detail="AI Provider failed to return valid analysis. Check backend logs.")
-    return result
+        raise HTTPException(
+            status_code=502,
+            detail="AI Provider failed to return valid analysis. Check backend logs." + _PROVIDER_HINT,
+        )
+    return {**result, "model_used": model_used}
 
 
 @router.post("/webhook/analyze-harmony")
 async def analyze_harmony(req: WebhookHarmonyRequest, _user: User = Depends(get_rate_limited_user)):
     result = await analyze_harmony_ai(req.lyrics)
     if not result:
-        raise HTTPException(status_code=502, detail="AI Provider failed to return harmony data.")
+        raise HTTPException(
+            status_code=502,
+            detail="AI Provider failed to return harmony data." + _PROVIDER_HINT,
+        )
     return result
 
 
 @router.post("/webhook/poet-agent")
 async def poet_agent(req: WebhookPoetRequest, _user: User = Depends(get_rate_limited_user)):
-    result = await poet_agent_ai(
+    result, model_used = await poet_agent_ai(
         req.originalLyrics, req.analysis,
         req.metaphors, req.targetLanguage,
         req.literalTranslation
     )
     if not result:
-        raise HTTPException(status_code=502, detail="AI Provider failed in Poet Agent phase.")
-    return result
+        raise HTTPException(
+            status_code=502,
+            detail="AI Provider failed in Poet Agent phase." + _PROVIDER_HINT,
+        )
+    return {**result, "model_used": model_used}
 
 
 @router.post("/webhook/transcribe")
@@ -80,10 +95,13 @@ async def transcribe(req: WebhookTranscribeRequest, user: User = Depends(get_rat
 
 @router.post("/webhook/literary-editor")
 async def literary_editor(req: WebhookEditorRequest, _user: User = Depends(get_rate_limited_user)):
-    result = await literary_editor_ai(
+    result, model_used = await literary_editor_ai(
         req.poetDraft, req.structure,
         req.mood, req.targetLanguage
     )
     if not result:
-        raise HTTPException(status_code=502, detail="AI Provider failed in Literary Editor phase.")
-    return result
+        raise HTTPException(
+            status_code=502,
+            detail="AI Provider failed in Literary Editor phase." + _PROVIDER_HINT,
+        )
+    return {**result, "model_used": model_used}
