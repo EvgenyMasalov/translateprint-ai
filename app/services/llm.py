@@ -19,6 +19,10 @@ MODELS = {
     "lyrics": "google/gemini-3.1-flash-lite",           # 14.9 / 89.4 — анализ текста + построчник
     "harmony": "tencent/hy-mt2-1.8b",                   # 5.2 / 21.0  — Musical Harmony (выбор заказчика)
     "agent_manuscript": "thedrummer/skyfall-36b-v2",    # 65.1 / 94.7 — поэтическая обработка
+    # Замена агента, когда Skyfall недоступна (постоянный 429 у Parasail).
+    # Замер на реальной задаче: 2.3 с и 0.41 ₽ за черновик, стих естественный,
+    # смысл сохранён — быстрее и точнее, чем haiku.
+    "agent_fallback": "anthropic/claude-sonnet-5.5",    # 191.9 / 959.7
     "edited_results": "google/gemini-4-neon",           # 177.6 / 887.8 — литературная редактура (reasoning обязателен)
     "fallback": "anthropic/claude-haiku-5.5"            # 12.1 / 60.4 — страховка в бюджете 500 ₽/1M
 }
@@ -28,6 +32,40 @@ MODELS = {
 # живому вызову). Для сравнения: gigaam-v3 0.25 ₽/мин, whisper-1 0.73 ₽/мин.
 STT_MODEL = "openai/whisper-large-v3-turbo"
 STT_TIMEOUT = 180.0
+
+# Короткий «карантин» для модели, которая только что ответила 429/5xx.
+# Провайдеры вроде Parasail держат лимит не секундами, поэтому повторять
+# запрос к той же модели на каждом действии пользователя бессмысленно: это
+# только добавляет задержку. После серии отказов пауза растёт (10 мин → 20 →
+# 40 → 1 час), а успешный ответ сбрасывает счётчик.
+MODEL_COOLDOWN_SECONDS = 600
+MODEL_COOLDOWN_MAX_SECONDS = 3600
+_unavailable_until: dict[str, float] = {}
+_failure_strikes: dict[str, int] = {}
+
+
+def _mark_unavailable(model: str, reason: str = "") -> None:
+    strikes = _failure_strikes.get(model, 0) + 1
+    _failure_strikes[model] = strikes
+    seconds = min(MODEL_COOLDOWN_SECONDS * (2 ** (strikes - 1)), MODEL_COOLDOWN_MAX_SECONDS)
+    _unavailable_until[model] = time.monotonic() + seconds
+    log.warning("llm.cooldown model=%s reason=%s seconds=%d strikes=%d",
+                model, reason or "unknown", seconds, strikes)
+
+
+def _is_cooling_down(model: str) -> bool:
+    return _unavailable_until.get(model, 0.0) > time.monotonic()
+
+
+def _mark_available(model: str) -> None:
+    _unavailable_until.pop(model, None)
+    _failure_strikes.pop(model, None)
+
+
+def reset_model_cooldowns() -> None:
+    """Сбрасывает карантин — нужен тестам и ручной проверке моделей."""
+    _unavailable_until.clear()
+    _failure_strikes.clear()
 
 
 async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
@@ -92,6 +130,11 @@ async def call_polza_ai(prompt: str, model: str, temperature: float = 0.1):
                         detail="AI provider rejected the credentials (POLZA_API_KEY). "
                                "Check the key in .env and restart the backend.",
                     )
+                # 429 — исчерпан лимит у вышестоящего провайдера (например,
+                # Parasail), 5xx — его шлюз лежит. Обе ситуации не проходят за
+                # секунды, поэтому модель временно исключаем из цепочки.
+                if response.status_code == 429 or response.status_code >= 500:
+                    _mark_unavailable(model, reason=f"http_{response.status_code}")
                 return None
 
             result = response.json()
@@ -258,23 +301,50 @@ async def transcribe_audio(audio: bytes, mime_type: str = "audio/webm",
     return text
 
 
-async def _call_with_fallback(prompt: str, primary: str, phase: str) -> tuple[dict | None, str]:
-    """Первый вызов, при отказе — резервная модель.
+async def _call_with_fallback(prompt: str, primary: str, phase: str,
+                              fallback: str | None = None) -> tuple[dict | None, str]:
+    """Проходит цепочку моделей, пока какая-нибудь не ответит.
 
-    Провайдер регулярно отвечает 503 SERVICE_UNAVAILABLE (целый шлюз модели
-    лежит) или 429 на отдельные модели. Одна недоступная модель не должна
-    ломать сценарий целиком, поэтому стадия повторяется на резервной модели,
-    а вызывающий код получает ещё и имя модели, которая реально ответила —
-    чтобы интерфейс не подписывал результат не тем именем.
+    Провайдер регулярно отвечает 429 (исчерпан лимит у вышестоящего
+    провайдера) или 503 на отдельные модели — например, Skyfall-36B-v2
+    стабильно упирается в лимит Parasail. Одна недоступная модель не должна
+    ломать сценарий, поэтому стадия повторяется на резервной, а вызывающий
+    код получает имя модели, которая реально ответила: подписывать результат
+    именем неработающей модели нельзя.
+
+    `fallback` задаёт замену под конкретную стадию (у агента это Sonnet).
+    Дальше идут общие страховки, чтобы действие не упало, если недоступны и
+    они.
+
+    Модель, которая только что отказала, попадает в карантин и пропускается
+    в следующих вызовах, иначе каждое действие пользователя платило бы
+    лишние секунды за заведомо неудачный запрос.
     """
-    result = await call_polza_ai(prompt, primary)
-    if result:
-        return result, primary
+    chain = [primary]
+    for candidate in (fallback, MODELS["fallback"], MODELS["lyrics"]):
+        if candidate and candidate not in chain:
+            chain.append(candidate)
 
-    fallback = MODELS["fallback"]
-    log.warning("llm.fallback phase=%s primary=%s fallback=%s", phase, primary, fallback)
-    result = await call_polza_ai(prompt, fallback)
-    return (result, fallback) if result else (None, primary)
+    for model in chain:
+        if _is_cooling_down(model):
+            log.info("llm.skip model=%s reason=cooldown phase=%s", model, phase)
+            continue
+
+        result = await call_polza_ai(prompt, model)
+        if result:
+            _mark_available(model)
+            return result, model
+
+        if model != chain[-1]:
+            log.warning("llm.fallback phase=%s failed=%s next=%s",
+                        phase, model, chain[chain.index(model) + 1])
+
+    # Все модели остывают — сбрасываем карантин и пробуем основную ещё раз,
+    # чтобы действие пользователя не упало окончательно.
+    reset_model_cooldowns()
+    log.warning("llm.cooldown_reset phase=%s retry=%s", phase, primary)
+    result = await call_polza_ai(prompt, primary)
+    return (result, primary) if result else (None, primary)
 
 
 async def analyze_lyrics_ai(chat_input: str, target_language: str):
@@ -301,4 +371,9 @@ async def poet_agent_ai(original_lyrics: str, analysis: str, metaphors: str, tar
         target_language=target_language,
         literal_translation=literal_translation
     )
-    return await _call_with_fallback(prompt, MODELS["agent_manuscript"], "poet_agent")
+    return await _call_with_fallback(
+        prompt,
+        MODELS["agent_manuscript"],
+        "poet_agent",
+        fallback=MODELS["agent_fallback"],
+    )

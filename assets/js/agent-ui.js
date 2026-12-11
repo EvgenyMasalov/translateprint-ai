@@ -72,12 +72,14 @@ function loadInitialData(elements) {
     if (refined) {
         elements.resultBody.innerHTML = refined.split('\n').map(l => `<p>${esc(l)}</p>`).join('');
         const method = normalizeMethod(localStorage.getItem("lyricai_last_refined_method"));
+        const savedModel = localStorage.getItem("lyricai_last_refined_model");
+        // Показываем модель, которая реально ответила в прошлый раз: если
+        // основная была недоступна, ответила резервная, и подписывать его
+        // именем основной нельзя.
         if (method === "editor") {
-            // Показываем модель, которая реально ответила в прошлый раз.
-            const savedModel = localStorage.getItem("lyricai_last_refined_model");
             updateStatusBadge(`Polished by ${labelForModel(savedModel, MODEL_LABELS.editor)}`);
         } else {
-            updateStatusBadge(METHOD_LABELS[method]);
+            updateStatusBadge(`Verified by ${labelForModel(savedModel, MODEL_LABELS.agent)}`);
         }
     }
 
@@ -190,9 +192,11 @@ async function analyzeManuscript(elements) {
             
             elements.resultBody.innerHTML = formatResultText(draft);
             localStorage.setItem("lyricai_refined", typeof draft === 'string' ? draft : JSON.stringify(draft));
+            const agentLabel = labelForModel(pData.model_used, MODEL_LABELS.agent);
             localStorage.setItem("lyricai_last_refined_method", "agent");
-            updateStatusBadge(METHOD_LABELS.agent);
-            showToast(`Manuscript analyzed by ${MODEL_LABELS.agent} & ${MODEL_LABELS.harmony}`, "success");
+            localStorage.setItem("lyricai_last_refined_model", pData.model_used || "");
+            updateStatusBadge(`Verified by ${agentLabel}`);
+            showToast(`Manuscript analyzed by ${agentLabel} & ${MODEL_LABELS.harmony}`, "success");
         } else {
             const err = await pRes.json().catch(() => ({}));
             throw new Error(err.detail || `${MODEL_LABELS.agent} agent failed to respond.`);

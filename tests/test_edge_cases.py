@@ -1,3 +1,4 @@
+import asyncio
 import os
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,7 @@ from app.core.rate_limit import limiter
 # Import app components
 from app.main import app
 from app.models.database_models import Song, User
+from app.services import llm
 from app.services.llm import MODELS
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -243,6 +245,75 @@ class TestEdgeCases(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["model_used"], MODELS["edited_results"])
         self.assertEqual(primary_ok.await_count, 1)
+
+    def test_failed_model_is_put_into_cooldown(self):
+        llm.reset_model_cooldowns()
+        self.addCleanup(llm.reset_model_cooldowns)
+
+        self.assertFalse(llm._is_cooling_down("vendor/model"))
+        llm._mark_unavailable("vendor/model", reason="http_429")
+        self.assertTrue(llm._is_cooling_down("vendor/model"))
+
+    def test_chain_skips_model_that_is_cooling_down(self):
+        # Skyfall упирается в лимит Parasail: повторять к нему запрос на каждом
+        # действии пользователя бессмысленно, поэтому модель пропускается, и
+        # стадия сразу идёт на резервную.
+        llm.reset_model_cooldowns()
+        self.addCleanup(llm.reset_model_cooldowns)
+        llm._mark_unavailable(llm.MODELS["agent_manuscript"], reason="http_429")
+
+        calls = AsyncMock(return_value={"poetDraft": "Готово."})
+        with patch("app.services.llm.call_polza_ai", new=calls):
+            result, model_used = asyncio.run(
+                llm._call_with_fallback("prompt", llm.MODELS["agent_manuscript"], "test_phase")
+            )
+
+        self.assertEqual(result, {"poetDraft": "Готово."})
+        self.assertEqual(model_used, llm.MODELS["fallback"])
+        self.assertEqual(calls.await_count, 1)
+
+    def test_cooldown_grows_with_repeated_failures(self):
+        # Долгий сбой не должен проверяться каждые 10 минут: пауза удваивается.
+        llm.reset_model_cooldowns()
+        self.addCleanup(llm.reset_model_cooldowns)
+        model = "vendor/flaky"
+
+        llm._mark_unavailable(model, reason="http_429")
+        self.assertEqual(llm._failure_strikes[model], 1)
+        llm._mark_unavailable(model, reason="http_429")
+        llm._mark_unavailable(model, reason="http_429")
+        self.assertEqual(llm._failure_strikes[model], 3)
+
+        # После успеха счётчик сбрасывается.
+        llm._mark_available(model)
+        self.assertFalse(llm._is_cooling_down(model))
+        self.assertNotIn(model, llm._failure_strikes)
+
+    def test_poet_agent_uses_sonnet_when_skyfall_is_down(self):
+        # Skyfall упирается в лимит провайдера, поэтому замена для этой стадии —
+        # Claude Sonnet 5.5, а не общая страховка haiku.
+        headers = self._auth_headers("agentfallback@test.com")
+        skyfall_down = AsyncMock(side_effect=[None, {"poetDraft": "Черновик от Sonnet."}])
+
+        with patch("app.services.llm.call_polza_ai", new=skyfall_down):
+            response = self.client.post(
+                "/webhook/poet-agent",
+                json={"originalLyrics": "line", "targetLanguage": "Russian"},
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["model_used"], "anthropic/claude-sonnet-5.5")
+        self.assertEqual(skyfall_down.await_count, 2)
+
+    def test_poet_prompt_demands_original_line_count(self):
+        # Sonnet и Skyfall иногда дробили строки; промпт обязан требовать
+        # равенства числа строк, иначе перевод «плывёт» по структуре.
+        from app.core.prompts import POET_AGENT_PROMPT
+
+        self.assertIn("LINE COUNT IS MANDATORY", POET_AGENT_PROMPT)
+        self.assertIn("One source line = one output line", POET_AGENT_PROMPT)
+        self.assertIn("BEFORE YOU ANSWER", POET_AGENT_PROMPT)
 
     def test_webhook_rate_limit_returns_429(self):
         headers = self._auth_headers("ratelimit@test.com")
